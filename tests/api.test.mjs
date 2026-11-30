@@ -4,14 +4,15 @@ import { localDB } from '../server/local-db.mjs';
 import { handleAPI } from '../server/api.mjs';
 import { escapeHTML } from '../web/shared/icons.js';
 
-function setup(t) {
+function setup(t, env = {}) {
   const DB = localDB(); t.after(() => DB.close());
-  const request = async (path, { method = 'GET', body, token, roomToken, ip = 'test' } = {}) => {
+  const request = async (path, { method = 'GET', body, token, roomToken, guestToken, ip = 'test' } = {}) => {
     const headers = { 'Content-Type':'application/json', 'CF-Connecting-IP':ip };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (roomToken) headers['X-Room-Token'] = roomToken;
+    if (guestToken) headers['X-Guest-Token'] = guestToken;
     const result = await handleAPI(new Request(`https://test.example${path}`, { method, headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), { DB });
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), { ...env, DB });
     return { status: result.status, data: await result.json() };
   };
   const register = async (email = 'teacher@example.test') => (await request('/api/auth/register', {
@@ -77,9 +78,10 @@ test('saved text belongs to its account; updates and deletion cannot cross accou
   assert.equal((await request('/api/sessions',{token:a.token})).data.sessions.length,0);
 });
 
-test('AI cannot be silently substituted with samples; only three languages are accepted', async t => {
+test('AI cannot be silently substituted with samples; only supported languages are accepted', async t => {
   const { request, register } = setup(t), a = await register();
   assert.equal((await request('/api/config')).data.aiReady,false);
+  assert.deepEqual((await request('/api/config')).data.languages, ['en', 'fr', 'zh', 'es', 'pt', 'hi', 'ar']);
   assert.equal((await request('/api/realtime/token',{method:'POST',body:{language:'en'}})).status,401);
   for (const [path,body] of [['/api/realtime/token',{language:'en'}],['/api/translate',{language:'fr',text:'Hello'}],['/api/notes',{language:'zh',transcript:'A transcript.'}]]) {
     const result = await request(path,{method:'POST',token:a.token,body});
@@ -106,4 +108,111 @@ test('join-code guessing is rate limited', async t => {
   let result;
   for(let i=0;i<31;i++) result=await request('/api/rooms/join',{method:'POST',body:{code:'ABCDEF'}});
   assert.equal(result.status,429); assert.equal(result.data.error,'RATE_LIMITED');
+});
+
+test('guests reach live AI without registration and cannot access account history', async t => {
+  const { DB, request } = setup(t);
+  const created = await request('/api/guest', { method: 'POST', body: {} });
+  assert.equal(created.status, 201);
+  const guestToken = created.data.token;
+  assert.match(guestToken, /^[a-f0-9]{64}$/);
+  const stored = await DB.prepare('SELECT * FROM guests').first();
+  assert.notEqual(stored.hash, guestToken);
+  assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM users').first()).n, 0);
+  const reused = await request('/api/guest', { method: 'POST', body: {}, guestToken });
+  assert.equal(reused.data.token, guestToken);
+  for (const [path, body] of [
+    ['/api/realtime/token', { language: 'en' }],
+    ['/api/translate', { language: 'fr', text: 'Hello' }],
+    ['/api/notes', { language: 'zh', transcript: 'Lesson transcript.' }],
+  ]) {
+    const result = await request(path, { method: 'POST', body, guestToken });
+    assert.equal(result.status, 503);
+    assert.equal(result.data.error, 'AI_NOT_CONFIGURED');
+  }
+  for (const [path, method] of [['/api/auth/me', 'GET'], ['/api/sessions', 'GET'], ['/api/sessions', 'POST'], ['/api/sessions/example', 'DELETE']]) {
+    assert.equal((await request(path, { method, guestToken, ...(method === 'POST' ? { body: {} } : {}) })).status, 401);
+  }
+  assert.equal((await request('/api/auth/me', { token: guestToken })).status, 401);
+  await DB.prepare('UPDATE guests SET expires=0').run();
+  const expired = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'en' } });
+  assert.equal(expired.status, 401);
+  assert.equal(expired.data.error, 'GUEST_EXPIRED');
+  const renewed = await request('/api/guest', { method: 'POST', guestToken, body: {} });
+  assert.equal(renewed.status, 201);
+  assert.notEqual(renewed.data.token, guestToken);
+});
+
+test('guest microphone, translation and notes call the provider with no account (mock transport)', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, body: JSON.parse(options.body) });
+    if (url.endsWith('/realtime/client_secrets')) return Response.json({ value: 'mock-short-lived-secret', expires_at: 123 });
+    return Response.json({ choices: [{ message: { content: calls.length === 2 ? 'Bonjour' : '# Notes\nA test lesson.' } }] });
+  });
+  const { request } = setup(t, { OPENAI_API_KEY: 'test-provider-key' });
+  const guestToken = (await request('/api/guest', { method: 'POST', body: {} })).data.token;
+  const live = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'fr' } });
+  assert.equal(live.status, 200);
+  assert.equal(live.data.value, 'mock-short-lived-secret');
+  assert.equal(calls[0].body.session.audio.input.transcription.language, 'fr');
+  const translated = await request('/api/translate', { method: 'POST', guestToken, body: { language: 'fr', text: 'Hello' } });
+  assert.equal(translated.data.text, 'Bonjour');
+  const notes = await request('/api/notes', { method: 'POST', guestToken, body: { language: 'en', transcript: '[00:00] A test lesson.' } });
+  assert.equal(notes.status, 200);
+  assert.match(notes.data.text, /A test lesson/);
+  assert.equal(calls.length, 3);
+  const invalid = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'ja' } });
+  assert.equal(invalid.data.error, 'INVALID_LANGUAGE');
+  assert.equal(calls.length, 3);
+});
+
+test('auto input keeps the classroom language marker and requests VAD-compatible transcription without a fixed input language', async t => {
+  const providerCalls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    providerCalls.push({ url, body: JSON.parse(options.body) });
+    return Response.json({ value: 'mock-secret', expires_at: 123 });
+  });
+  const { request } = setup(t, { OPENAI_API_KEY: 'test-provider-key' });
+  const guestToken = (await request('/api/guest', { method: 'POST', body: {} })).data.token;
+  const room = await request('/api/rooms', { method: 'POST', guestToken,
+    body: { title: 'Mixed language lesson', language: 'auto' } });
+  assert.equal(room.status, 201);
+  const joined = await request('/api/rooms/join', { method: 'POST', body: { code: room.data.room.code } });
+  assert.equal(joined.data.room.language, 'auto');
+  const token = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'auto' } });
+  assert.equal(token.status, 200);
+  assert.deepEqual(providerCalls[0].body.session.audio.input.transcription, { model: 'gpt-4o-transcribe' });
+  assert.equal(providerCalls[0].body.session.audio.input.turn_detection.type, 'server_vad');
+  assert.equal((await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'ja' } })).data.error, 'INVALID_LANGUAGE');
+  assert.equal(providerCalls.length, 1);
+});
+
+test('guest presenters own only their rooms and retain control after signing in', async t => {
+  const { request, register } = setup(t);
+  const host = (await request('/api/guest', { method: 'POST', body: {} })).data.token;
+  const other = (await request('/api/guest', { method: 'POST', body: {} })).data.token;
+  const created = await request('/api/rooms', { method: 'POST', guestToken: host, body: { title: 'Guest class', language: 'en', demo: true } });
+  assert.equal(created.status, 201);
+  const room = created.data.room;
+  const joined = await request('/api/rooms/join', { method: 'POST', body: { code: room.code } });
+  assert.equal(joined.status, 200);
+  const entry = { id: crypto.randomUUID(), text: 'Guest presenter text.', time: 0 };
+  assert.equal((await request(`/api/rooms/${room.id}/segments`, { method: 'POST', guestToken: other, body: entry })).status, 403);
+  assert.equal((await request(`/api/rooms/${room.id}/segments`, { method: 'POST', roomToken: joined.data.token, body: entry })).status, 403);
+  assert.equal((await request(`/api/rooms/${room.id}/segments`, { method: 'POST', guestToken: host, body: entry })).status, 200);
+  assert.equal((await request(`/api/rooms/${room.id}`, { roomToken: joined.data.token })).data.entries[0].text, entry.text);
+  assert.equal((await request(`/api/rooms/${room.id}`, { guestToken: other })).status, 403);
+  assert.equal((await request(`/api/rooms/${room.id}/end`, { method: 'POST', guestToken: other, body: {} })).status, 403);
+  const account = await register();
+  assert.equal((await request(`/api/rooms/${room.id}/end`, { method: 'POST', token: account.token, guestToken: host, body: {} })).status, 200);
+  assert.equal((await request('/api/rooms/join', { method: 'POST', body: { code: room.code } })).status, 404);
+});
+
+test('guest token creation is limited independently of accounts', async t => {
+  const { request } = setup(t);
+  let result;
+  for (let i = 0; i < 21; i++) result = await request('/api/guest', { method: 'POST', body: {} });
+  assert.equal(result.status, 429);
+  assert.equal(result.data.error, 'RATE_LIMITED');
 });

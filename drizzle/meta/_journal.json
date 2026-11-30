@@ -8,6 +8,13 @@
       "when": 1795279771446,
       "tag": "0000_ancient_black_bolt",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796046669200,
+      "tag": "0001_sleepy_the_order",
+      "breakpoints": true
     }
   ]
 }

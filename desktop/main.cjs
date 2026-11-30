@@ -100,7 +100,7 @@ app.whenReady().then(async () => {
     const text = body === undefined ? undefined : JSON.stringify(body);
     if (text && text.length > 500000) throw new Error('PAYLOAD_TOO_LARGE');
     const safeHeaders = { 'Content-Type': 'application/json' };
-    for (const key of ['Authorization', 'X-Room-Token']) if (typeof headers[key] === 'string' && headers[key].length < 100) safeHeaders[key] = headers[key];
+    for (const key of ['Authorization', 'X-Room-Token', 'X-Guest-Token']) if (typeof headers[key] === 'string' && headers[key].length < 100) safeHeaders[key] = headers[key];
     const response = await fetch(`${preferences.serviceURL || local.origin}${requestPath}`, {
       method, headers: safeHeaders, body: method === 'GET' ? undefined : text, signal: AbortSignal.timeout(50000),
     });

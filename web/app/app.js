@@ -2,9 +2,12 @@ import { t, getLocale, setLocale, options, languages } from '../shared/i18n.js';
 import { icon, brand, escapeHTML as esc } from '../shared/icons.js';
 import { sampleEntry, sampleCount, sampleTitle, sampleNotes } from './sample.js';
 import { SpeechSession } from './speech.js';
+import { needsTranslation, captionText, transcriptText } from './captions.js';
+import { GuestAccess } from './guest.js';
 
 const $ = selector => document.querySelector(selector);
 const native = window.clearcaption;
+const guestAccess = new GuestAccess(sessionStorage);
 const state = {
   route: 'dashboard', user: null, token: sessionStorage.getItem('cc-token') || '',
   sessions: [], current: null, config: {}, dirty: false, partial: '', error: '',
@@ -27,6 +30,7 @@ function toast(text) { $('#toast').textContent = text; $('#toast').classList.add
 async function api(path, { method = 'GET', body, roomToken } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  if (guestAccess.token) headers['X-Guest-Token'] = guestAccess.token;
   const memberToken = roomToken || state.current?.memberToken;
   if (memberToken) headers['X-Room-Token'] = memberToken;
   let result;
@@ -54,6 +58,7 @@ function setDirty(value = true) {
 function shell() {
   document.body.dataset.theme = state.theme;
   document.documentElement.lang = getLocale() === 'zh' ? 'zh-CN' : getLocale();
+  document.documentElement.dir = getLocale() === 'ar' ? 'rtl' : 'ltr';
   document.documentElement.style.setProperty('--caption-size', `${state.size}px`);
   native?.setBusy(!!state.current?.active || state.dirty);
   const current = state.current;
@@ -73,10 +78,11 @@ function renderRoute() {
 }
 function sessionRows(sessions) {
   if (!sessions.length) return `<div class="card empty">${icon('notes')}<h3>${t(state.filter ? 'noMatches' : 'emptyTitle')}</h3><p>${t('emptyText')}</p></div>`;
-  return `<div class="card">${sessions.map(s => `<button class="session-row" data-open="${esc(s.id)}">${icon('notes')}<div><b>${esc(s.title)}</b><span>${date(s.created)} &nbsp; · &nbsp; ${time(s.duration)} &nbsp; · &nbsp; ${languages[s.language] || s.language}</span></div>${s.demo ? `<small class="badge">${t('demo')}</small>` : ''}</button>`).join('')}</div>`;
+  return `<div class="card">${sessions.map(s => `<button class="session-row" data-open="${esc(s.id)}">${icon('notes')}<div><b>${esc(s.title)}</b><span>${date(s.created)} &nbsp; · &nbsp; ${time(s.duration)} &nbsp; · &nbsp; ${s.language === 'auto' ? t('autoLanguage') : languages[s.language] || s.language}</span></div>${s.demo ? `<small class="badge">${t('demo')}</small>` : ''}</button>`).join('')}</div>`;
 }
 function dashboard() {
   return `<div class="page-intro"><div><div class="eyebrow">CLEARCAPTION</div><h1>${t('welcome')}</h1><p>${t('welcomeText')}</p></div>${state.current ? btn('back-live', state.current.active ? 'backLive' : 'review', 'notes', 'tint') : ''}</div>
+    ${!state.user ? `<div class="notice">${t('guestWelcome')}</div>` : ''}
     <div class="mode-cards"><section class="card mode-card"><div class="mode-icon">${icon('mic')}</div><h2>${t('presenter')}</h2><p>${t('presenterText')}</p><div class="card-actions">${btn('presenter','startPresent','plus','primary')}</div></section><section class="card mode-card"><div class="mode-icon blue">${icon('headphones')}</div><h2>${t('listener')}</h2><p>${t('listenerText')}</p><div class="card-actions">${btn('join','joinClass','headphones','tint')}<button class="inline-link" data-action="personal">${t('listenOwn')}</button></div></section></div>
     <section class="demo-strip">${icon('spark')}<div><h3>${t('demo')}</h3><p>${t('demoDescription')}</p></div>${btn('demo','tryDemo',null,'small')}</section>
     <div class="section-row"><h2>${t('recent')}</h2><button class="inline-link" data-route="library">${t('viewAll')}</button></div>${sessionRows(state.sessions.slice(0, 4))}
@@ -86,31 +92,30 @@ function liveView() {
   const s = state.current;
   return `<div class="page-intro"><div><div class="eyebrow">${t(s.role === 'listener' ? 'joined' : s.role === 'presenter' ? 'presenter' : 'personal')}</div><div class="live-heading"><h1>${esc(s.title)}</h1><span class="badge" id="elapsed">${time(s.duration || 0)}</span></div></div>${s.code ? `<button class="code-chip" data-action="copy-code" title="${t('copyCode')}">${t('code')}<b>${esc(s.code)}</b>${icon('copy')}</button>` : ''}</div>
     ${s.demo ? `<div class="notice sample">${t('demoBanner')}</div>` : ''}<div class="notice warning" id="live-error" ${state.error ? '' : 'hidden'}>${esc(state.error)}</div>
-    <div class="live-grid"><section class="card caption-panel"><div class="panel-head"><h2>${t('liveCaption')}</h2><span class="status ${s.paused ? 'paused' : ''}" id="session-status"><span class="status-dot"></span>${t(s.paused ? 'paused' : 'listening')}</span></div><div class="caption-screen" id="caption-screen" aria-live="polite" aria-atomic="true"></div><div class="caption-footer"><span>${languages[s.language]}</span><label class="toolbar-label">${t('translation')}<select id="translation">${options(state.target, true)}</select></label></div></section><section class="card transcript-panel"><div class="panel-head"><h2>${t('transcript')}</h2><span class="fine" id="segment-count">${s.entries.length}</span></div><div class="transcript-list" id="transcript-list"></div></section></div>
+    <div class="live-grid"><section class="card caption-panel"><div class="panel-head"><h2>${t('liveCaption')}</h2><span class="status ${s.paused ? 'paused' : ''}" id="session-status"><span class="status-dot"></span>${t(s.paused ? 'paused' : 'listening')}</span></div><div class="caption-screen" id="caption-screen" aria-live="polite" aria-atomic="true"></div><div class="caption-footer"><span>${s.language === 'auto' ? t('autoLanguage') : languages[s.language]}</span><label class="toolbar-label">${t(s.language === 'auto' ? 'outputLanguage' : 'translation')}<select id="translation" ${s.language === 'auto' ? 'disabled' : ''}>${options(state.target, s.language !== 'auto')}</select></label></div></section><section class="card transcript-panel"><div class="panel-head"><h2>${t('transcript')}</h2><span class="fine" id="segment-count">${s.entries.length}</span></div><div class="transcript-list" id="transcript-list"></div></section></div>
     <div class="live-controls"><div class="control-group">${s.role !== 'listener' ? btn('pause',s.paused ? 'resume' : 'pause',s.paused ? 'play' : 'pause') : ''}${btn('overlay','floating','display', state.overlay ? 'tint' : '')}</div><div class="control-group"><span class="fine">${t('textOnly')}</span>${btn('finish',s.role === 'listener' ? 'leave' : 'end','stop','danger',state.finishing ? 'disabled' : '')}</div></div>`;
 }
 function updateLive() {
   const s = state.current;
   if (!s) return;
-  const last = s.entries.at(-1), text = state.partial || last?.text;
-  const translated = !state.partial && last && state.target !== 'off' && state.target !== s.language ? last.translations?.[state.target] : '';
+  const { text, translation: translated, pending: translating, failed } = captionText(s, state.target, state.partial);
   if ($('#caption-screen')) {
-    $('#caption-screen').innerHTML = text ? `<p class="original">${esc(text)}</p>${translated ? `<p class="translated">${esc(translated)}</p>` : ''}` : `<div class="waiting-block"><div class="wave"><i></i><i></i><i></i><i></i></div><b>${t('waiting')}</b><p>${t('waitingHint')}</p></div>`;
+    $('#caption-screen').innerHTML = text ? `<p class="original">${esc(text)}</p>${translated ? `<p class="translated">${esc(translated)}</p>` : ''}` : `<div class="waiting-block"><div class="wave"><i></i><i></i><i></i><i></i></div><b>${t(failed ? 'translationFailed' : translating ? 'translatingCaption' : 'waiting')}</b><p>${t(translating ? 'autoHint' : 'waitingHint')}</p></div>`;
     const list = $('#transcript-list');
     const bottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-    list.innerHTML = s.entries.map(e => `<article class="transcript-item"><span class="timestamp">${time(e.time)}</span><p>${esc(e.text)}</p>${e.translations?.[state.target] && state.target !== s.language ? `<p class="translation-line">${esc(e.translations[state.target])}</p>` : ''}</article>`).join('');
+    list.innerHTML = s.entries.map(e => `<article class="transcript-item"><span class="timestamp">${time(e.time)}</span><p>${esc(transcriptText(s, e, state.target) || t(e.translationErrors?.[state.target] ? 'translationFailed' : 'translatingCaption'))}</p>${s.language !== 'auto' && e.translations?.[state.target] && state.target !== s.language ? `<p class="translation-line">${esc(e.translations[state.target])}</p>` : ''}</article>`).join('');
     if (bottom) list.scrollTop = list.scrollHeight;
     $('#segment-count').textContent = s.entries.length;
     $('#live-error').hidden = !state.error;
     $('#live-error').textContent = state.error;
   }
-  if (state.overlay) sendOverlay(text || t('waiting'), translated || '');
+  if (state.overlay) sendOverlay(text || t(failed ? 'translationFailed' : translating ? 'translatingCaption' : 'waiting'), translated || '');
 }
 function editorView() {
   const s = state.current;
-  return `<div class="page-intro"><div><div class="eyebrow">${t('review')}</div><h1>${esc(s.title)}</h1><div class="stats-row"><span>${date(s.created)}</span><span>${t('duration')}: <b>${time(s.duration)}</b></span><span>${t('words')}: <b>${s.entries.length}</b></span><span id="save-status">${t(state.dirty ? 'unsaved' : 'saved')}</span></div></div><div class="control-group">${btn('export','export','download')}${btn('save','save','check','primary')}</div></div>
+  return `<div class="page-intro"><div><div class="eyebrow">${t('review')}</div><h1>${esc(s.title)}</h1><div class="stats-row"><span>${date(s.created)}</span><span>${t('duration')}: <b>${time(s.duration)}</b></span><span>${t('words')}: <b>${s.entries.length}</b></span><span id="save-status">${t(state.dirty ? 'unsaved' : 'saved')}</span></div></div><div class="control-group">${btn('export','export','download')}${btn('save',state.user ? 'save' : 'saveAccount','check','primary')}</div></div>
     ${s.demo ? `<div class="notice sample">${t('demoBanner')}</div>` : ''}${!state.user ? `<div class="notice">${t('guestHint')}</div>` : ''}
-    <div class="editor-grid"><section class="card editor-panel"><div class="panel-head"><h2>${t('transcript')}</h2><span class="fine">${languages[s.language]}</span></div><div style="padding:15px 22px 5px"><label class="field">${t('title')}<input id="session-title" value="${esc(s.title)}" maxlength="160"></label><p class="fine" style="margin-top:12px">${t('editHint')}</p></div><div class="editor-scroll">${s.entries.length ? s.entries.map(e => `<div class="edit-entry"><label><span class="timestamp">${time(e.time)}</span><textarea data-entry="${esc(e.id)}" aria-label="${t('transcript')} ${time(e.time)}" maxlength="6000">${esc(e.text)}</textarea></label></div>`).join('') : `<div class="empty"><p>${t('emptyText')}</p></div>`}</div></section>
+    <div class="editor-grid"><section class="card editor-panel"><div class="panel-head"><h2>${t('transcript')}</h2><span class="fine">${s.language === 'auto' ? t('autoLanguage') : languages[s.language]}</span></div><div style="padding:15px 22px 5px"><label class="field">${t('title')}<input id="session-title" value="${esc(s.title)}" maxlength="160"></label><p class="fine" style="margin-top:12px">${t('editHint')}</p></div><div class="editor-scroll">${s.entries.length ? s.entries.map(e => `<div class="edit-entry"><label><span class="timestamp">${time(e.time)}</span><textarea data-entry="${esc(e.id)}" aria-label="${t('transcript')} ${time(e.time)}" maxlength="6000">${esc(e.text)}</textarea></label></div>`).join('') : `<div class="empty"><p>${t('emptyText')}</p></div>`}</div></section>
     <section class="card editor-panel"><div class="panel-head"><h2>${t('notes')}</h2>${icon('spark')}</div><div class="notes-tools"><select id="notes-language" aria-label="${t('notesLanguage')}">${options(s.notesLanguage || getLocale())}</select>${btn('generate',state.generating ? 'generating' : s.demo ? 'loadSample' : 'generate','spark','tint small',state.generating ? 'disabled' : '')}</div><textarea id="notes-text" aria-label="${t('notes')}" maxlength="100000" placeholder="${t('notesPlaceholder')}">${esc(s.notes || '')}</textarea><div class="editor-foot">${t(s.demo ? 'sampleNotes' : 'reviewAI')}</div></section></div>`;
 }
 function libraryView() {
@@ -135,7 +140,7 @@ function confirmDialog(title, action, label = 'end') {
   modal(`<h2 id="modal-title">${t(label)}</h2><p>${title}</p><div class="modal-actions">${btn('close-modal','cancel')}${btn(action,label,null,'primary')}</div>`);
 }
 function login(register = false) {
-  modal(`<h2 id="modal-title">${t(register ? 'register' : 'signIn')}</h2><p>${t('loginHint')}</p><form id="auth-form" data-register="${register}">${register ? `<label class="field">${t('name')}<input name="name" autocomplete="name" maxlength="80" required></label>` : ''}<label class="field">${t('email')}<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label class="field">${t('password')}<input name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" minlength="10" maxlength="256" required placeholder="${t('passwordHint')}"></label><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t(register ? 'register' : 'signIn')}</button></form><div class="form-footer"><button data-action="${register ? 'login' : 'register'}">${t(register ? 'signIn' : 'register')}</button></div>`);
+  modal(`<h2 id="modal-title">${t(register ? 'register' : 'signIn')}</h2><p>${t('accountNeed')}</p><form id="auth-form" data-register="${register}">${register ? `<label class="field">${t('name')}<input name="name" autocomplete="name" maxlength="80" required></label>` : ''}<label class="field">${t('email')}<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label class="field">${t('password')}<input name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" minlength="10" maxlength="256" required placeholder="${t('passwordHint')}"></label><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t(register ? 'register' : 'signIn')}</button></form><div class="form-footer"><button data-action="${register ? 'login' : 'register'}">${t(register ? 'signIn' : 'register')}</button></div><div class="modal-actions">${btn('close-modal','continueGuest')}</div>`);
 }
 async function canReplace() {
   if (state.current?.active) { state.route = 'live'; shell(); return false; }
@@ -155,11 +160,11 @@ async function canReplace() {
 }
 async function setup(role, isDemo = false) {
   if (!await canReplace()) return;
-  modal(`<h2 id="modal-title">${t(isDemo ? 'demo' : role === 'presenter' ? 'startPresent' : 'listenOwn')}</h2><p>${t(isDemo ? 'demoDescription' : 'micNotice')}</p><form id="setup-form" data-role="${role}"><label class="field">${t('title')}<input name="title" value="${esc(isDemo ? sampleTitle[getLocale()] : '')}" placeholder="${t('defaultTitle')}" maxlength="160"></label><label class="field">${t('source')}<select name="language">${options(getLocale())}</select></label><label class="field">${t('translation')}<select name="target">${options(state.target,true)}</select></label><label class="checkbox"><input name="demo" type="checkbox" ${isDemo ? 'checked' : ''}>${t('demo')}</label><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t('begin')}</button></form>`);
+  modal(`<h2 id="modal-title">${t(isDemo ? 'demo' : role === 'presenter' ? 'startPresent' : 'listenOwn')}</h2><p>${t(isDemo ? 'demoDescription' : 'micNotice')}</p><form id="setup-form" data-role="${role}"><label class="field">${t('title')}<input name="title" value="${esc(isDemo ? sampleTitle[getLocale()] : '')}" placeholder="${t('defaultTitle')}" maxlength="160"></label><label class="field">${t('source')}<select name="language"><option value="auto" selected>${t('autoLanguage')}</option>${options()}</select></label><label class="field">${t('outputLanguage')}<select name="target">${options(state.target)}</select></label><label class="checkbox"><input name="demo" type="checkbox" ${isDemo ? 'checked' : ''}>${t('demo')}</label><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t('begin')}</button></form>`);
 }
 async function joinDialog() {
   if (!await canReplace()) return;
-  modal(`<h2 id="modal-title">${t('joinClass')}</h2><p>${t('codeHint')}</p><form id="join-form"><label class="field">${t('code')}<input name="code" maxlength="6" minlength="6" pattern="[A-Za-z2-9]{6}" autocomplete="off" required style="font-size:26px;letter-spacing:5px;text-transform:uppercase"></label><label class="field">${t('translation')}<select name="target">${options(state.target,true)}</select></label><p class="fine">${t('guestHint')}</p><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t('joinClass')}</button></form>`);
+  modal(`<h2 id="modal-title">${t('joinClass')}</h2><p>${t('codeHint')}</p><form id="join-form"><label class="field">${t('code')}<input name="code" maxlength="6" minlength="6" pattern="[A-Za-z2-9]{6}" autocomplete="off" required style="font-size:26px;letter-spacing:5px;text-transform:uppercase"></label><label class="field">${t('outputLanguage')}<select name="target">${options(state.target)}</select></label><p class="fine">${t('guestHint')}</p><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t('joinClass')}</button></form>`);
 }
 function track(promise) { pending.add(promise); promise.finally(() => pending.delete(promise)); return promise; }
 async function publishEntry(s, entry) {
@@ -168,7 +173,7 @@ async function publishEntry(s, entry) {
   catch (e) { state.error = errorText(e); updateLive(); }
 }
 async function translateEntry(s, entry, target) {
-  if (target === 'off' || target === s.language || entry.translations?.[target]) return;
+  if (!needsTranslation(s, target) || entry.translations?.[target] || entry.translationErrors?.[target]) return;
   const id = `${entry.id}:${target}`;
   if (translations.has(id)) return;
   translations.add(id);
@@ -177,7 +182,7 @@ async function translateEntry(s, entry, target) {
     entry.translations[target] = result.text;
     if (state.current === s) updateLive();
     if (s.active) await publishEntry(s, entry);
-  } catch (e) { if (state.current === s) { state.error = errorText(e); updateLive(); } }
+  } catch (e) { entry.translationErrors = { ...entry.translationErrors, [target]: true }; if (state.current === s) { state.error = errorText(e); updateLive(); } }
   finally { translations.delete(id); }
 }
 function appendEntry(s, entry) {
@@ -193,15 +198,15 @@ function demoTick(s) {
 }
 async function startSession(data) {
   const isDemo = data.demo === 'on';
-  if (!isDemo && !state.user) throw new Error('AUTH_REQUIRED');
   if (!isDemo && !state.config.aiReady) throw new Error('AI_NOT_CONFIGURED');
-  state.target = data.target; localStorage.setItem('cc-translation', state.target);
+  if (!state.user) await guestAccess.ensure(api);
+  state.target = data.target === 'off' ? 'en' : data.target; localStorage.setItem('cc-translation', state.target);
   const s = { id: crypto.randomUUID(), title: data.title.trim() || (isDemo ? sampleTitle[getLocale()] : t('defaultTitle')),
     role: data.role, language: data.language, demo: isDemo, demoIndex: 0, entries: [], notes: '',
     notesLanguage: getLocale(), created: Date.now(), started: Date.now(), duration: 0, active: true, paused: false };
   let createdRoom;
   try {
-    if (data.role === 'presenter' && state.user) {
+    if (data.role === 'presenter') {
       createdRoom = (await api('/api/rooms', { method: 'POST', body: { title: s.title, language: s.language, demo: isDemo } })).room;
       s.room = createdRoom.id; s.code = createdRoom.code;
     }
@@ -234,7 +239,7 @@ function startClock(s) {
 async function joinSession(data) {
   const result = await api('/api/rooms/join', { method: 'POST', body: { code: data.code } });
   const room = result.room;
-  state.target = data.target; localStorage.setItem('cc-translation', state.target);
+  state.target = data.target === 'off' ? 'en' : data.target; localStorage.setItem('cc-translation', state.target);
   const s = { id: crypto.randomUUID(), title: room.title, room: room.id, code: room.code,
     role: 'listener', memberToken: result.token, language: room.language, demo: room.demo,
     entries: [], notes: '', notesLanguage: getLocale(), created: room.started, started: room.started, active: true, duration: 0 };
@@ -247,9 +252,9 @@ async function pollRoom(s) {
     const result = await api(`/api/rooms/${s.room}`);
     if (!s.active) return;
     const existing = new Map(s.entries.map(e => [e.id,e]));
-    s.entries = result.entries.map(e => ({ ...e, translations: { ...existing.get(e.id)?.translations, ...e.translations } }));
+    s.entries = result.entries.map(e => ({ ...e, translations: { ...existing.get(e.id)?.translations, ...e.translations }, translationErrors: existing.get(e.id)?.translationErrors || {} }));
     state.error = ''; updateLive();
-    for (const entry of s.entries.slice(-6)) if (!entry.translations?.[state.target] && state.target !== 'off' && state.target !== s.language && !s.demo) track(translateEntry(s, entry, state.target));
+    for (const entry of s.entries.slice(-6)) if (!entry.translations?.[state.target] && needsTranslation(s, state.target) && !s.demo) track(translateEntry(s, entry, state.target));
     if (result.room.ended || result.room.expired) { toast(t('ROOM_ENDED')); await finishSession(false); return; }
   } catch (e) {
     state.error = errorText(e); updateLive();
@@ -393,7 +398,7 @@ document.addEventListener('click', async event => {
       case 'set-service': {
         if (state.current?.active || !await canReplace()) return;
         const url = $('#service-url').value.trim();
-        await native.setService(url); state.serviceURL = url; state.token = ''; state.user = null; state.sessions = []; state.current = null; sessionStorage.removeItem('cc-token');
+        await native.setService(url); state.serviceURL = url; state.token = ''; state.user = null; state.sessions = []; state.current = null; sessionStorage.removeItem('cc-token'); guestAccess.clear();
         await refreshConfig(); shell(); toast(t('saved')); break;
       }
       case 'set-key': {

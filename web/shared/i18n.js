@@ -1,5 +1,7 @@
-export const languages = { en: 'English', fr: 'Français', zh: '简体中文' };
-let locale = ['en', 'fr', 'zh'].includes(localStorage.getItem('cc-locale')) ? localStorage.getItem('cc-locale') : 'en';
+import { siteStrings } from '../site-translations.js';
+import { appStrings } from './app-translations.js';
+export const languages = { en: 'English', fr: 'Français', zh: '简体中文', es: 'Español', pt: 'Português', hi: 'हिन्दी', ar: 'العربية' };
+let locale = languages[localStorage.getItem('cc-locale')] ? localStorage.getItem('cc-locale') : 'en';
 const strings = {
   tagline: ['Every word. Within reach.', 'Chaque mot. À votre portée.', '每一句，都能听懂。'],
   heroFirst: ['Be here.', 'Soyez présent.', '专注此刻。'],
@@ -10,15 +12,22 @@ const strings = {
   forEveryone: ['MADE FOR THE WAY YOU LEARN', 'POUR VOTRE FAÇON D’APPRENDRE', '为每一种学习方式而设计'],
   platformNote: ['For macOS and Windows · Development preview', 'Pour macOS et Windows · Version de développement', '支持 macOS 与 Windows · 开发预览版'],
   liveCaption: ['Live captions', 'Sous-titres en direct', '实时字幕'],
+  previewCaption: ['A subclass inherits the behavior of its parent class.', 'A subclass inherits the behavior of its parent class.', 'A subclass inherits the behavior of its parent class.'],
   captionExample: ['A subclass inherits the behavior of its parent class.', 'Une sous-classe hérite du comportement de sa classe parente.', '子类会继承父类的行为。'],
   translationExample: ['子类会继承父类的行为。', 'A subclass inherits the behavior of its parent class.', 'A subclass inherits the behavior of its parent class.'],
   illustrative: ['Illustrative lesson preview', 'Aperçu illustratif d’un cours', '示例课堂预览'],
+  slideTopic: ['CS / INTRODUCTION TO INHERITANCE', 'INFO / INTRODUCTION À L’HÉRITAGE', '计算机科学 / 继承入门'],
+  slideLead: ['Build on what came before.', 'Construisez sur l’existant.', '在已有知识上继续。'],
+  slideSub: ['One class. More possibilities.', 'Une classe. Plus de possibilités.', '一个类，更多可能。'],
+  artNotes: ['✦ Study notes', '✦ Notes de cours', '✦ 学习笔记'],
+  artInheritance: ['Inheritance, understood.', 'L’héritage, compris.', '理解继承。'],
+  artIdeas: ['Key ideas · Questions', 'Idées clés · Questions', '重点 · 问题'],
   lessSwitching: ['Less catching up.\nMore understanding.', 'Moins de retard.\nPlus de compréhension.', '少一点追赶。\n多一点理解。'],
   featureText: ['One continuous experience, from the first explanation to your final revision.', 'Une expérience continue, de la première explication à votre dernière révision.', '从课堂上的第一句话，到课后的最后一次复习。'],
   featureCaption: ['Stay with the conversation.', 'Suivez la conversation.', '跟上每一句讲解。'],
   featureCaptionText: ['Captions sit above your other apps. A transparent window keeps your lesson in view.', 'Les sous-titres restent au-dessus de vos applications. Une fenêtre transparente garde le cours visible.', '字幕悬浮在其他应用上方。透明背景，只留下你需要的文字。'],
   featureTranslate: ['A familiar language.\nA clearer idea.', 'Une langue familière.\nUne idée plus claire.', '熟悉的语言。\n清晰的理解。'],
-  featureTranslateText: ['Follow along in English, French, or Chinese. Keep the original words beside their translation.', 'Suivez en anglais, français ou chinois. Retrouvez les mots d’origine avec leur traduction.', '英语、法语、中文，自由选择。原文和译文同时呈现。'],
+  featureTranslateText: ['Follow speech across seven languages. Choose one language for all captions.', 'Suivez la parole dans sept langues. Choisissez une seule langue pour tous les sous-titres.', '支持七种讲课语言，并统一显示为你选定的字幕语言。'],
   featureNotes: ['Leave with something\nto build on.', 'Repartez avec des notes\npour avancer.', '下课后，\n知识依然在。'],
   featureNotesText: ['Turn the transcript into editable study notes, then export to share with your class.', 'Transformez la transcription en notes modifiables, puis exportez-les pour votre classe.', '将文字记录整理成可编辑的学习笔记，导出后分享给全班。'],
   chooseSide: ['Two modes. One shared understanding.', 'Deux modes. Une même compréhension.', '两种模式，一起理解。'],
@@ -26,9 +35,9 @@ const strings = {
   presenterText: ['Start a class, share a code, and let everyone follow at their own pace.', 'Lancez un cours, partagez un code et laissez chacun suivre à son rythme.', '创建课堂，分享加入码，让每个人都能跟上你的节奏。'],
   listenerText: ['Join with a class code, or listen independently using your own microphone.', 'Rejoignez un cours avec un code ou écoutez avec votre propre microphone.', '通过课堂码加入，或打开自己的麦克风独立听课。'],
   stepStart: ['Open. Choose. Begin.', 'Ouvrez. Choisissez. Commencez.', '打开，选择，开始。'],
-  stepStartText: ['Choose your role and the language being spoken.', 'Choisissez votre rôle et la langue parlée.', '选择你的角色和讲课语言。'],
+  stepStartText: ['Choose your role and let the app detect the spoken language.', 'Choisissez votre rôle et laissez l’application détecter la langue parlée.', '选择角色，让软件自动识别讲课语言。'],
   stepFollow: ['Focus on the moment.', 'Concentrez-vous sur l’instant.', '把注意力交给课堂。'],
-  stepFollowText: ['Read live captions and choose your own translation.', 'Lisez les sous-titres et choisissez votre traduction.', '阅读实时字幕，选择适合自己的翻译。'],
+  stepFollowText: ['Read live captions in your chosen output language.', 'Lisez les sous-titres dans la langue choisie.', '用你选定的语言阅读实时字幕。'],
   stepKeep: ['Make the lesson yours.', 'Appropriez-vous le cours.', '让知识成为自己的。'],
   stepKeepText: ['End the session, edit the transcript, and create study notes.', 'Terminez, modifiez la transcription et créez vos notes.', '结束课堂后，编辑文字记录，生成学习笔记。'],
   accessTitle: ['More room\nfor everyone.', 'Plus de place\npour chacun.', '让更多人，\n参与进来。'],
@@ -41,7 +50,7 @@ const strings = {
   preparing: ['Downloads are being prepared. You can try the interactive demo now.', 'Les téléchargements sont en préparation. Essayez la démo interactive.', '下载包正在准备中，可以先体验交互演示。'],
   faq: ['A few things to know.', 'Quelques précisions.', '你可能想知道。'],
   faq1: ['Do students need an account?', 'Les élèves ont-ils besoin d’un compte ?', '学生必须注册账号吗？'],
-  faq1a: ['No account is needed to join with a class code. Guests can export their notes. Sign in to keep a personal library on the connected service.', 'Aucun compte pour rejoindre avec un code. Les invités peuvent exporter leurs notes. Connectez-vous pour conserver une bibliothèque sur le service utilisé.', '通过课堂码加入不需要账号。访客可以导出笔记；登录后可以在当前连接的服务中保存个人记录。'],
+  faq1a: ['No account is needed to present, listen independently, or join with a class code. Guests can translate, edit and export notes. Sign in only to save a personal library. Live AI needs a configured service.', 'Aucun compte pour présenter, écouter seul ou rejoindre un cours. Les invités peuvent traduire, modifier et exporter leurs notes. Connectez-vous pour les conserver dans une bibliothèque. L’IA nécessite un service configuré.', '演讲、独立听课和通过课堂码加入均无需账号。访客可以翻译、编辑并导出笔记，登录仅用于保存个人历史记录。真实 AI 功能需要配置服务。'],
   faq2: ['Can I use it without a teacher’s code?', 'Puis-je l’utiliser sans code de cours ?', '老师没有课堂码，也能用吗？'],
   faq2a: ['Yes. Independent listening captures your microphone. Recognition quality depends on microphone placement and classroom noise.', 'Oui. L’écoute autonome utilise votre microphone. La qualité dépend de son emplacement et du bruit ambiant.', '可以。独立听课使用你自己的麦克风，识别效果取决于距离和教室噪声。'],
   faq3: ['How do I share notes to Google Classroom?', 'Comment partager dans Google Classroom ?', '怎么分享到 Google Classroom？'],
@@ -62,11 +71,17 @@ const strings = {
   demoDescription: ['Explore an example lesson. No microphone or AI service is used.', 'Explorez un exemple de cours. Aucun microphone ni service d’IA utilisé.', '体验一节示例课，不使用麦克风或 AI 服务。'],
   demoBanner: ['Sample lesson · Captions and translations are prewritten.', 'Cours d’exemple · Sous-titres et traductions préécrits.', '示例课堂 · 字幕和翻译均为预设内容。'],
   source: ['Spoken language', 'Langue parlée', '讲课语言'], translation: ['Translation', 'Traduction', '翻译语言'],
+  autoLanguage: ['Auto-detect spoken language', 'Détecter la langue parlée', '自动识别讲课语言'],
+  outputLanguage: ['Caption language', 'Langue des sous-titres', '字幕输出语言'],
+  translatingCaption: ['Translating…', 'Traduction en cours…', '正在翻译…'],
+  translationFailed: ['Translation unavailable', 'Traduction indisponible', '翻译暂时不可用'],
+  autoHint: ['Captions appear in your chosen language after each phrase.', 'Les sous-titres s’affichent dans la langue choisie après chaque phrase.', '每句话识别并翻译后，将以选定的语言显示字幕。'],
   originalOnly: ['Original only', 'Original uniquement', '仅原文'],
   title: ['Session title', 'Titre de la session', '课堂名称'], defaultTitle: ['Untitled session', 'Session sans titre', '未命名课堂'],
   begin: ['Start session', 'Démarrer la session', '开始课堂'], cancel: ['Cancel', 'Annuler', '取消'], close: ['Close', 'Fermer', '关闭'],
   code: ['Class code', 'Code du cours', '课堂码'], codeHint: ['Enter the 6-character code from your presenter.', 'Saisissez le code à 6 caractères de l’intervenant.', '输入演讲者提供的 6 位课堂码。'],
   guestHint: ['No account needed. Export your work before leaving.', 'Aucun compte requis. Exportez votre travail avant de quitter.', '无需账号，离开前请导出需要的内容。'],
+  guestWelcome: ['You’re using ClearCaption as a guest. Start a session or join a class without signing in. Export your work to keep it.', 'Vous utilisez ClearCaption en invité. Démarrez une session ou rejoignez un cours sans compte. Exportez votre travail pour le conserver.', '你正在以访客身份使用 ClearCaption。无需登录即可开始或加入课堂；请导出需要保留的内容。'],
   joined: ['Joined class', 'Cours rejoint', '已加入课堂'], personal: ['Independent listening', 'Écoute autonome', '独立听课'],
   live: ['Live session', 'Session en direct', '当前课堂'], listening: ['Listening', 'À l’écoute', '正在聆听'], paused: ['Paused', 'En pause', '已暂停'],
   pause: ['Pause', 'Pause', '暂停'], resume: ['Resume', 'Reprendre', '继续'], end: ['End session', 'Terminer', '结束课堂'], leave: ['Leave class', 'Quitter le cours', '离开课堂'],
@@ -82,6 +97,8 @@ const strings = {
   review: ['Review session', 'Revoir la session', '回顾课堂'], backLive: ['Return to session', 'Revenir à la session', '返回课堂'],
   editHint: ['Correct the transcript before generating your notes.', 'Corrigez la transcription avant de générer les notes.', '先修正文字记录，再生成学习笔记。'],
   save: ['Save changes', 'Enregistrer', '保存修改'], saved: ['Saved', 'Enregistré', '已保存'], saving: ['Saving…', 'Enregistrement…', '正在保存…'],
+  saveAccount: ['Save to account', 'Enregistrer dans un compte', '保存到账号'],
+  continueGuest: ['Continue as guest', 'Continuer en invité', '继续以访客使用'],
   generate: ['Generate AI notes', 'Générer des notes IA', '生成 AI 笔记'], generating: ['Creating notes…', 'Création des notes…', '正在生成笔记…'],
   loadSample: ['Load sample notes', 'Charger les notes d’exemple', '载入示例笔记'],
   sampleNotes: ['Sample notes · Review against the edited transcript.', 'Notes d’exemple · Vérifiez avec la transcription modifiée.', '示例笔记 · 请与修改后的文字记录核对。'],
@@ -99,7 +116,7 @@ const strings = {
   register: ['Create account', 'Créer un compte', '创建账号'], name: ['Name', 'Nom', '姓名'], email: ['Email', 'E-mail', '邮箱'], password: ['Password', 'Mot de passe', '密码'],
   passwordHint: ['At least 10 characters', 'Au moins 10 caractères', '至少 10 个字符'],
   loginHint: ['Your account belongs to the currently connected service.', 'Votre compte appartient au service actuellement connecté.', '账号和保存的记录属于当前连接的服务。'],
-  accountNeed: ['Sign in to use the live service or save your sessions. Joining a class stays free of account requirements.', 'Connectez-vous pour le service en direct ou l’enregistrement. Aucun compte pour rejoindre un cours.', '使用真实语音服务或保存记录需要登录。通过课堂码加入仍无需账号。'],
+  accountNeed: ['Sign in to save a personal session library. Captions, translation, notes and exports are also available as a guest.', 'Connectez-vous pour conserver votre bibliothèque. Sous-titres, traduction, notes et exports sont aussi accessibles en invité.', '登录用于保存个人课堂记录。访客也可以使用字幕、翻译、笔记和导出功能。'],
   appearance: ['Appearance', 'Apparence', '外观'], theme: ['Theme', 'Thème', '主题'], light: ['Light', 'Clair', '浅色'], dark: ['Dark', 'Sombre', '深色'],
   captionSize: ['Caption size', 'Taille des sous-titres', '字幕字号'],
   service: ['Connected service', 'Service connecté', '连接的服务'],
@@ -116,6 +133,7 @@ const strings = {
   connecting: ['Connecting…', 'Connexion…', '正在连接…'], reconnecting: ['Connection interrupted. Retrying…', 'Connexion interrompue. Nouvelle tentative…', '连接中断，正在重试…'],
   retry: ['Retry', 'Réessayer', '重试'], error: ['Something went wrong. Please try again.', 'Une erreur est survenue. Réessayez.', '出现问题，请重试。'],
   AUTH_REQUIRED: ['Please sign in to continue.', 'Connectez-vous pour continuer.', '请先登录。'],
+  GUEST_EXPIRED: ['This guest session has expired. Export your work, then start a new session. No sign-in is needed.', 'Cette session invitée a expiré. Exportez votre travail, puis démarrez une nouvelle session sans vous connecter.', '本次访客会话已过期。请先导出内容，再开始新的课堂，无需登录。'],
   AI_NOT_CONFIGURED: ['The AI service has not been configured. Try the sample lesson or add a service key in the desktop app.', 'Le service IA n’est pas configuré. Essayez l’exemple ou ajoutez une clé dans l’application.', 'AI 服务尚未配置。可以先体验示例课，或在桌面版中添加服务密钥。'],
   INVALID_CREDENTIALS: ['Check your email and password (at least 10 characters).', 'Vérifiez votre e-mail et mot de passe (10 caractères minimum).', '请检查邮箱和密码，密码至少 10 位。'],
   ACCOUNT_EXISTS: ['This email already has an account. Sign in instead.', 'Ce compte existe déjà. Connectez-vous.', '此邮箱已有账号，请登录。'],
@@ -138,17 +156,19 @@ const strings = {
   replaceNotes: ['Replace the existing notes with a new draft?', 'Remplacer les notes existantes par un nouveau brouillon ?', '用新生成的草稿替换现有笔记？'],
   notesChanged: ['Your notes changed while the draft was being generated. Your edits were kept.', 'Vos notes ont changé pendant la génération. Vos modifications ont été conservées.', '生成过程中笔记发生了修改，已保留你的编辑。'],
 };
-export function t(key) { return strings[key]?.[{ en: 0, fr: 1, zh: 2 }[locale]] || key; }
+export function t(key) { return appStrings[locale]?.[key] || siteStrings[locale]?.[key] || strings[key]?.[{ en: 0, fr: 1, zh: 2 }[locale] ?? 0] || key; }
 export function getLocale() { return locale; }
 export function setLocale(value) {
   if (!languages[value]) return;
-  locale = value; localStorage.setItem('cc-locale', value); document.documentElement.lang = value === 'zh' ? 'zh-CN' : value;
+  locale = value; localStorage.setItem('cc-locale', value); localStorage.setItem('cc-site-locale', value); document.documentElement.lang = value === 'zh' ? 'zh-CN' : value;
+  document.documentElement.dir = value === 'ar' ? 'rtl' : 'ltr';
 }
 export function translateDOM(root = document) {
   root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   root.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nLabel)); });
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : locale;
+  document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
 }
 export function options(selected, empty = false) {
   return (empty ? `<option value="off" ${selected === 'off' ? 'selected' : ''}>${t('originalOnly')}</option>` : '') +

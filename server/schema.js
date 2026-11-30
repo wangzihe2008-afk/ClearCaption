@@ -7,6 +7,9 @@ export const users = sqliteTable('users', {
 export const tokens = sqliteTable('tokens', {
   hash: text().primaryKey(), user_id: text().notNull(), expires: integer().notNull(),
 });
+export const guests = sqliteTable('guests', {
+  hash: text().primaryKey(), id: text().notNull().unique(), expires: integer().notNull(),
+});
 export const rooms = sqliteTable('rooms', {
   id: text().primaryKey(), code: text().notNull().unique(), owner: text().notNull(),
   title: text().notNull(), language: text().notNull(), started: integer().notNull(),
