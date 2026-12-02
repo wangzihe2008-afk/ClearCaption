@@ -1,6 +1,10 @@
+import { mountLanguagePickers } from './shared/language-picker.js';
+import { languages, isRtlLocale } from './shared/language-catalog.js';
+import { options } from './shared/i18n.js';
 import { getLocale, setLocale, translateDOM, t } from './shared/i18n.js';
 import { siteStrings } from './site-translations.js';
 const locale = document.getElementById('locale');
+locale.innerHTML = options(getLocale());
 const initial = localStorage.getItem('cc-site-locale') || getLocale();
 locale.value = [...locale.options].some(option => option.value === initial) ? initial : 'en';
 function translateSite() {
@@ -11,9 +15,10 @@ function translateSite() {
     document.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label', siteStrings[locale.value][el.dataset.i18nLabel]); });
   }
   document.documentElement.lang = locale.value === 'zh' ? 'zh-CN' : locale.value;
-  document.documentElement.dir = locale.value === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.dir = isRtlLocale(locale.value) ? 'rtl' : 'ltr';
   document.title = `ClearCaption — ${siteStrings[locale.value]?.tagline || t('tagline')}`;
   localStorage.setItem('cc-site-locale', locale.value);
+  mountLanguagePickers();
 }
 translateSite();
 locale.addEventListener('change', translateSite);

@@ -8,3 +8,76 @@ html[dir=rtl] .modal-close{right:auto;left:17px}
 html[dir=rtl] .search-box input{padding-left:12px;padding-right:39px}
 html[dir=rtl] .search-box .icon{left:auto;right:12px}
 @media(max-width:580px){html[dir=rtl] .sidebar{border-left:0}html[dir=rtl] .nav-list{margin-left:0;margin-right:auto}html[dir=rtl] .demo-strip .button{margin-left:0;margin-right:40px}}
+.mode-card{min-height:205px;display:flex;flex-direction:column}
+.mode-card h2{margin-bottom:22px}
+.mode-card .card-actions{margin-top:auto}
+/* Choose a workspace role */
+body{background:var(--bg);color:var(--ink);transition:background-color .35s ease,color .35s ease}
+.role-gate{min-height:100dvh;display:grid;place-items:center;background:var(--bg);padding:100px 24px;transition:opacity .18s ease}
+.role-brand{position:absolute;top:32px;inset-inline-start:38px}
+.role-gate-content{width:min(100%,730px);margin-top:-25px}
+.role-gate h1{text-align:center;font-size:26px;line-height:1.3;font-weight:500;letter-spacing:-.7px;margin-bottom:36px;animation:role-heading-in .65s both}
+.role-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px}
+.role-choice{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:310px;padding:40px 30px;background:var(--panel);border:1px solid var(--border);border-radius:24px;text-align:center;box-shadow:0 3px 10px #35224904;opacity:0;animation:role-card-in .65s .08s both;transition:transform .35s cubic-bezier(.2,.75,.25,1),border-color .3s,box-shadow .35s,background-color .35s}
+.role-choice:nth-child(2){animation-delay:.2s}
+/* Opacity entrance leaves transforms and shadows available for hover. */
+@keyframes role-card-in{from{opacity:0}to{opacity:1}}
+@keyframes role-heading-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.role-choice:hover,.role-choice:focus-visible{transform:translateY(-10px);border-color:var(--accent);box-shadow:0 22px 50px #8051ce20,0 5px 15px #8051ce0a}
+.role-choice:active{transform:translateY(-6px) scale(.99)}
+.role-choice-icon{display:grid;place-items:center;width:76px;height:76px;border-radius:24px;background:var(--accent-bg);color:var(--accent);margin-bottom:29px;transition:transform .35s,background-color .35s}
+.role-choice-icon .icon{width:33px;height:33px;stroke-width:1.5}
+.role-choice:hover .role-choice-icon{transform:scale(1.06)}
+.role-choice-title{font-size:24px;font-weight:550;letter-spacing:-.7px;line-height:1.25}
+.role-choice-description{font-size:14px;line-height:1.7;color:var(--muted);max-width:260px;margin-top:15px}
+.role-gate.is-leaving{opacity:0;pointer-events:none}
+.role-choice:disabled{opacity:1;cursor:default}
+.home-title{font-size:27px;line-height:1.3;letter-spacing:-.7px}
+.role-home:has(>.mode-card:only-child){grid-template-columns:minmax(0,1fr)}
+.role-home .mode-card{background:var(--panel);min-height:230px}
+.role-home .mode-card h2{font-size:21px;margin-bottom:20px}
+.role-home .mode-card p{margin-top:-8px;margin-bottom:22px}
+/* Persistent role and account menu */
+.account-control{position:relative}
+.account-trigger{width:100%;border:0;background:transparent;text-align:start;gap:10px;border-radius:12px;padding:9px 8px;transition:background-color .2s}
+.account-trigger:hover,.account-trigger[aria-expanded=true]{background:var(--accent-bg)}
+.account-trigger .user-details{flex:1}
+.account-role{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+.account-chevron{width:15px;height:15px;color:var(--muted);transform:rotate(-90deg);transition:transform .2s}
+.account-trigger[aria-expanded=true] .account-chevron{transform:rotate(90deg)}
+.account-menu{position:absolute;bottom:calc(100% + 12px);inset-inline-start:0;z-index:40;width:266px;padding:8px;border:1px solid var(--border);background:var(--panel);border-radius:16px;box-shadow:0 12px 40px #30203920;animation:account-menu-in .16s ease-out}
+.account-menu button{display:flex;align-items:center;gap:10px;text-align:start;width:100%;padding:12px 10px;min-height:44px;border:0;border-radius:9px;background:transparent;font-size:14px}
+.account-menu button:hover,.account-menu button:focus-visible{background:var(--accent-bg);color:var(--accent)}
+.account-menu .icon{width:19px;height:19px}
+.account-menu p{font-size:12px;color:var(--muted);line-height:1.6;padding:0 10px 8px}
+.account-menu-divider{height:1px;background:var(--border);margin:4px}
+@keyframes account-menu-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+/* Reference-inspired moon / sun slider with the ClearCaption accent. */
+.theme-switch{position:relative;display:grid;grid-template-columns:1fr 1fr;width:96px;height:46px;padding:3px;background:var(--soft);border:1px solid var(--border);border-radius:15px;isolation:isolate;box-shadow:inset 0 2px 5px #30203908;direction:ltr}
+.theme-switch button{position:relative;display:grid;place-items:center;z-index:1;min-width:0;min-height:38px;border:0;border-radius:15px;background:transparent;color:var(--muted);transition:color .35s,transform .35s}
+.theme-switch button .icon{width:18px;height:18px;stroke-width:1.7;transition:transform .5s cubic-bezier(.22,.7,.3,1)}
+.theme-switch button[aria-pressed=true]{color:var(--accent)}
+.theme-switch button[aria-pressed=true] .icon{transform:rotate(0) scale(1.06)}
+.theme-switch button[aria-pressed=false] .icon{transform:rotate(-15deg) scale(.9)}
+.theme-switch-thumb{position:absolute;inset:3px auto 3px 3px;width:44px;border:1px solid var(--border);background:var(--panel);border-radius:15px;box-shadow:0 2px 8px #3020390b;transition:transform .48s cubic-bezier(.22,.85,.25,1),background-color .35s;z-index:0}
+.theme-switch[data-theme=light] .theme-switch-thumb{transform:translateX(44px)}
+.theme-switch-thumb:before{content:'';position:absolute;bottom:-3px;left:10px;right:10px;height:14px;border-radius:50%;background:#a477ed5c;filter:blur(10px)}
+.theme-switch-thumb:after{content:'';position:absolute;bottom:-4px;left:14px;right:14px;height:2px;border-radius:4px;background:var(--accent);box-shadow:0 0 10px #9a69e7a6}
+.sidebar,.topbar,.card,.demo-strip{transition:background-color .35s,border-color .35s,color .35s}
+@media(max-width:900px){.account-trigger .user-details,.account-chevron{display:none}.account-trigger{padding:6px;justify-content:center}.account-menu{inset-inline-start:0}.role-brand{top:24px;inset-inline-start:24px}}
+@media(max-width:580px){.role-gate{padding:110px 22px 44px;align-items:start}.role-gate-content{margin-top:0}.role-gate h1{font-size:24px;margin-bottom:26px}.role-choices{grid-template-columns:1fr;gap:18px}.role-choice{min-height:240px;padding:28px 24px}.role-choice-icon{width:60px;height:60px;border-radius:20px;margin-bottom:20px}.role-choice-icon .icon{width:28px;height:28px}.role-choice-title{font-size:22px}.role-choice-description{margin-top:10px}.role-brand{font-size:16px}.sidebar-bottom .account-trigger{display:flex}.account-trigger .avatar{width:32px;height:32px}.account-menu{bottom:auto;top:calc(100% + 12px);inset-inline-start:auto;inset-inline-end:0;width:min(266px,calc(100vw - 24px))}.home-title{font-size:25px}.theme-switch{width:96px;height:46px}.theme-switch-thumb{width:44px}.theme-switch[data-theme=light] .theme-switch-thumb{transform:translateX(44px)}}
+@media(prefers-reduced-motion:reduce){.role-choice,.role-gate h1{opacity:1;clip-path:none}.role-choice:hover,.role-choice:focus-visible{transform:none}*,*:before,*:after{animation:none!important;transition:none!important}}
+@media(max-width:580px){.shell{grid-template-columns:minmax(0,1fr)}.sidebar{min-width:0;gap:8px;padding-inline:12px}.nav-item{padding-inline:8px}}
+
+.caption-size-control{display:flex;align-items:center;gap:12px;direction:ltr}.caption-size-control output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}.caption-size-control input[type=range]{width:180px;max-width:45vw}
+/* Editable review title: the only selection indicator is an expanding underline. */
+.review-heading{min-width:0;flex:1}.session-title-field{position:relative;display:block;width:min(461px,100%);max-width:100%;margin:0;padding:0 0 5px;border:0!important;outline:0!important;box-shadow:none!important;line-height:1.3;letter-spacing:-.7px}
+.session-title-field:after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--accent);transform:scaleX(0);transform-origin:center;transition:transform .22s cubic-bezier(.2,.75,.2,1);pointer-events:none}
+.session-title-field.is-editing:after,.session-title-field:has(.session-title-display:focus-visible):after{transform:scaleX(1)}
+.session-title-field .session-title-display,.session-title-field input#session-title{display:block;width:100%;min-width:0;max-width:100%;margin:0;padding:0;border:0!important;border-radius:0!important;outline:none!important;box-shadow:none!important;background:transparent!important;background-image:none!important;color:var(--ink);font:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;text-align:start;appearance:none;box-sizing:border-box}
+.session-title-field .session-title-display{cursor:text;overflow:hidden}
+.session-title-field [hidden]{display:none!important}
+.session-title-text{display:block;width:100%;white-space:pre;overflow:hidden;text-overflow:ellipsis;text-align:start}
+.session-title-field.is-overflow:not(.is-editing) .session-title-display:hover .session-title-text{width:max-content;min-width:100%;overflow:visible;text-overflow:clip;animation:title-scroll var(--title-scroll-duration,4s) linear 1 normal forwards}
+@keyframes title-scroll{from{transform:translateX(0)}to{transform:translateX(var(--title-distance,0px))}}
+@media(prefers-reduced-motion:reduce){.session-title-field:after{transition:none}.session-title-field .session-title-display:hover .session-title-text{animation:none!important}}

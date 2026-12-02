@@ -22,6 +22,9 @@ export const segments = sqliteTable('segments', {
   id: text().primaryKey(), room_id: text().notNull(), text: text().notNull(),
   translations: text().notNull().default('{}'), time: integer().notNull(), created: integer().notNull(),
 });
+export const roomDrafts = sqliteTable('room_drafts', {
+  room_id: text().primaryKey(), text: text().notNull(), revision: integer().notNull(), updated: integer().notNull(),
+});
 export const saved = sqliteTable('saved', {
   id: text().primaryKey(), user_id: text().notNull(), title: text().notNull(),
   data: text().notNull(), updated: integer().notNull(),

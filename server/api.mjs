@@ -1,5 +1,9 @@
-const LANGUAGES = ['en', 'fr', 'zh', 'es', 'pt', 'hi', 'ar'];
-const names = { en: 'English', fr: 'French', zh: 'Simplified Chinese', es: 'Spanish', pt: 'Portuguese', hi: 'Hindi', ar: 'Arabic' };
+import { validEditedTitle } from '../web/shared/session-title.js';
+import { captionCatalog } from '../web/shared/language-catalog.js';
+import { complete, realtimeToken, GeminiError } from './gemini.mjs';
+
+const LANGUAGES = Object.keys(captionCatalog);
+const names = Object.fromEntries(Object.entries(captionCatalog).map(([code, language]) => [code, language.name]));
 const MAX_ROOM_AGE = 12 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 
@@ -107,33 +111,13 @@ function cleanEntries(entries) {
     return { id: isText(e.id, 100) ? e.id : uid(), text: e.text, time: Math.round(e.time), translations };
   });
 }
-async function provider(env, path, payload) {
-  if (!env.OPENAI_API_KEY) fail('AI_NOT_CONFIGURED', 503);
-  const res = await fetch(`https://api.openai.com/v1/${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENAI_API_KEY}` },
-    body: JSON.stringify(payload), signal: AbortSignal.timeout(45000),
-  });
-  if (!res.ok) fail(res.status === 429 ? 'PROVIDER_BUSY' : 'PROVIDER_ERROR', 502);
-  return res.json();
-}
-async function complete(env, instruction, input) {
-  const data = await provider(env, 'chat/completions', {
-    model: env.TEXT_MODEL || 'gpt-4.1-mini', temperature: 0.2,
-    messages: [{ role: 'system', content: instruction }, { role: 'user', content: input }],
-  });
-  const text = data.choices?.[0]?.message?.content;
-  if (!text) fail('PROVIDER_ERROR', 502);
-  return text;
-}
-
 export async function handleAPI(req, env) {
   const path = new URL(req.url).pathname;
   const method = req.method;
   const db = env.DB;
   try {
     if (path === '/api/config' && method === 'GET') return json({
-      aiReady: !!env.OPENAI_API_KEY, languages: LANGUAGES, version: '0.1.0', storage: env.LOCAL ? 'local' : 'cloud',
+      aiReady: !!env.GEMINI_API_KEY?.trim(), provider: 'gemini', languages: LANGUAGES, version: '0.1.0', storage: env.LOCAL ? 'local' : 'cloud',
     });
     if (!db) fail('SERVICE_UNAVAILABLE', 503);
 
@@ -190,6 +174,7 @@ export async function handleAPI(req, env) {
       const now = Date.now(), old = now - 86400000;
       await db.batch([
         db.prepare('DELETE FROM segments WHERE room_id IN (SELECT id FROM rooms WHERE started<?)').bind(old),
+        db.prepare('DELETE FROM room_drafts WHERE room_id IN (SELECT id FROM rooms WHERE started<?)').bind(old),
         db.prepare('DELETE FROM members WHERE expires<?').bind(now),
         db.prepare('DELETE FROM rooms WHERE started<?').bind(old),
         db.prepare('DELETE FROM tokens WHERE expires<?').bind(now),
@@ -218,18 +203,33 @@ export async function handleAPI(req, env) {
         .bind(await hash(token), room.id, room.started + 86400000).run();
       return json({ room: safeRoom(room), token });
     }
-    const roomRoute = path.match(/^\/api\/rooms\/([a-f0-9-]+)(?:\/(segments|end))?$/);
+    const roomRoute = path.match(/^\/api\/rooms\/([a-f0-9-]+)(?:\/(segments|draft|end))?$/);
     if (roomRoute) {
       const [, id, action] = roomRoute;
       if (!action && method === 'GET') {
         const room = await accessRoom(req, db, id);
         const rows = await db.prepare('SELECT * FROM segments WHERE room_id=? ORDER BY time,created LIMIT 2000').bind(id).all();
+        const draft = await db.prepare('SELECT text,revision,updated FROM room_drafts WHERE room_id=?').bind(id).first();
         return json({ room: { ...safeRoom(room), expired: Date.now() - room.started > MAX_ROOM_AGE },
+          draft: draft && Date.now() - draft.updated < 10000 ? draft : null,
           entries: rows.results.map(e => ({ id: e.id, text: e.text, translations: JSON.parse(e.translations), time: e.time })) });
+      }
+      if (method === 'POST' && action === 'draft') {
+        const room = await accessRoom(req, db, id, true);
+        if (room.ended || Date.now() - room.started > MAX_ROOM_AGE) fail('ROOM_ENDED', 410);
+        await limit(db, `draft:${id}`, 240, 60000);
+        const data = await body(req);
+        if (!isText(data.text, 6000, 0) || !Number.isSafeInteger(data.revision) || data.revision < 1) fail('INVALID_INPUT');
+        await db.prepare(`INSERT INTO room_drafts (room_id,text,revision,updated) VALUES (?,?,?,?)
+          ON CONFLICT(room_id) DO UPDATE SET text=excluded.text,revision=excluded.revision,updated=excluded.updated
+          WHERE excluded.revision > room_drafts.revision`)
+          .bind(id, data.text, data.revision, Date.now()).run();
+        return json({ ok: true });
       }
       if (method === 'POST' && action === 'end') {
         await accessRoom(req, db, id, true);
         await db.prepare('UPDATE rooms SET ended=COALESCE(ended,?) WHERE id=?').bind(Date.now(), id).run();
+        await db.prepare('DELETE FROM room_drafts WHERE room_id=?').bind(id).run();
         return json({ ok: true });
       }
       if (method === 'POST' && action === 'segments') {
@@ -269,6 +269,17 @@ export async function handleAPI(req, env) {
         .bind(data.id, u.id, session.title, JSON.stringify(session), Date.now()).run();
       return json({ ok: true });
     }
+    const titleRoute = path.match(/^\/api\/sessions\/([a-zA-Z0-9-]+)\/title$/);
+    if (titleRoute && method === 'POST') {
+      const u = await user(req, db), data = await body(req);
+      if (!validEditedTitle(data.title)) fail('INVALID_INPUT');
+      const existing = await db.prepare('SELECT user_id,data FROM saved WHERE id=?').bind(titleRoute[1]).first();
+      if (!existing || existing.user_id !== u.id) fail('FORBIDDEN', 403);
+      const updated = Date.now();
+      await db.prepare("UPDATE saved SET title=?,data=json_set(data, '$.title', ?),updated=? WHERE id=? AND user_id=?")
+        .bind(data.title, data.title, updated, titleRoute[1], u.id).run();
+      return json({ title: data.title, updated });
+    }
     const deleteRoute = path.match(/^\/api\/sessions\/([a-zA-Z0-9-]+)$/);
     if (deleteRoute && method === 'DELETE') {
       const u = await user(req, db);
@@ -281,17 +292,7 @@ export async function handleAPI(req, env) {
       validSpoken(data.language);
       await limit(db, `realtime:${u.id}`, 10, 3600000);
       await guestLimit(req, db, u, 'realtime', 40, 3600000);
-      // Auto mode needs server VAD to commit each phrase before it is translated.
-      // gpt-live-transcribe requires client-side commits, so use a VAD-compatible model here.
-      const model = data.language === 'auto' ? 'gpt-4o-transcribe' : env.TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe';
-      const token = await provider(env, 'realtime/client_secrets', { session: {
-        type: 'transcription', audio: { input: {
-          transcription: data.language === 'auto' ? { model } : { model, language: data.language },
-          noise_reduction: { type: 'near_field' },
-          turn_detection: { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 700 },
-        } },
-      } });
-      return json({ value: token.value, expires_at: token.expires_at });
+      return json(await realtimeToken(env, data.language));
     }
     if (path === '/api/translate' && method === 'POST') {
       const who = await actor(req, db), data = await body(req);
@@ -313,7 +314,7 @@ export async function handleAPI(req, env) {
     }
     return json({ error: 'NOT_FOUND' }, 404);
   } catch (error) {
-    if (!(error instanceof APIError)) console.error('ClearCaption API error:', error.message);
-    return json({ error: error instanceof APIError ? error.message : 'SERVICE_ERROR' }, error.status || 500);
+    if (!(error instanceof APIError) && !(error instanceof GeminiError)) console.error('ClearCaption API error:', error.message);
+    return json({ error: error instanceof APIError || error instanceof GeminiError ? error.message : 'SERVICE_ERROR' }, error.status || 500);
   }
 }

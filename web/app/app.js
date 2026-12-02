@@ -1,23 +1,44 @@
+import { editableTitleMarkup, mountTitleEditor } from './title-editor.js';
+import { colorButtonMarkup, mountColorPickers, closeColorPicker } from './color-picker.js';
+import { readCaptionStyle, applyCaptionStyle } from '../shared/caption-style.js';
+import { SessionClock } from './session-clock.js';
+import { mountLanguagePickers, closeLanguagePicker } from '../shared/language-picker.js';
+import { isRtlLocale } from '../shared/language-catalog.js';
 import { t, getLocale, setLocale, options, languages } from '../shared/i18n.js';
 import { icon, brand, escapeHTML as esc } from '../shared/icons.js';
 import { sampleEntry, sampleCount, sampleTitle, sampleNotes } from './sample.js';
 import { SpeechSession } from './speech.js';
 import { needsTranslation, captionText, transcriptText } from './captions.js';
 import { GuestAccess } from './guest.js';
+import { WorkspaceRole } from './workspace-role.js';
 
 const $ = selector => document.querySelector(selector);
 const native = window.clearcaption;
 const guestAccess = new GuestAccess(sessionStorage);
+const workspaceRole = new WorkspaceRole(localStorage);
+const entryURL = new URL(location.href);
+if (entryURL.searchParams.get('choose-role') === '1') {
+  workspaceRole.clear();
+  entryURL.searchParams.delete('choose-role');
+  history.replaceState(history.state, '', `${entryURL.pathname}${entryURL.search}${entryURL.hash}`);
+}
 const state = {
+  accountMenu: false, choosingRole: false,
   route: 'dashboard', user: null, token: sessionStorage.getItem('cc-token') || '',
-  sessions: [], current: null, config: {}, dirty: false, partial: '', error: '',
+  sessions: [], current: null, config: {}, dirty: false, partial: '', preview: '', error: '',
   target: localStorage.getItem('cc-translation') || 'zh',
   theme: localStorage.getItem('cc-theme') || 'light',
-  size: Math.min(54, Math.max(24, Number(localStorage.getItem('cc-size')) || 32)),
+  size: Math.min(54, Math.max(14, Number(localStorage.getItem('cc-size')) || 32)),
+  captionStyle: readCaptionStyle(localStorage),
   overlay: false, finishing: false, saving: false, generating: false,
   serviceURL: '', filter: '',
 };
-let speech, demoTimer, pollTimer, timer, modalReturnFocus, toastTimer;
+let speech, demoTimer, pollTimer, timer, modalReturnFocus, toastTimer, titleEditor;
+let titleSaveQueue = Promise.resolve();
+const pendingTitleEdits = new WeakMap();
+const sessionClocks = new WeakMap();
+let previewTimer, previewBusy = false, previewLastAt = 0, previewLastText = '', previewLastTarget = '';
+let draftTimer, draftLastAt = 0, draftRevision = 0;
 const pending = new Set(), translations = new Set();
 const time = ms => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -52,54 +73,137 @@ async function refreshConfig() { state.config = await api('/api/config'); }
 function setDirty(value = true) {
   state.dirty = value;
   native?.setBusy(!!state.current?.active || value);
-  const indicator = $('#save-status');
-  if (indicator) indicator.textContent = t(value ? 'unsaved' : 'saved');
+}
+function roleChooser() {
+  return `<main class="role-gate ${state.choosingRole ? 'is-leaving' : ''}" aria-labelledby="role-heading">
+    <a class="brand role-brand" href="/" aria-label="ClearCaption">${brand}</a>
+    <div class="role-gate-content"><h1 id="role-heading">${t('chooseRole')}</h1><div class="role-choices">
+      <button type="button" class="role-choice" data-action="choose-role" data-role="speaker" ${state.choosingRole ? 'disabled' : ''}>
+        <span class="role-choice-icon">${icon('mic')}</span><span class="role-choice-title">${t('chooseSpeaker')}</span><span class="role-choice-description">${t('speakerChoiceText')}</span>
+      </button>
+      <button type="button" class="role-choice" data-action="choose-role" data-role="listener" ${state.choosingRole ? 'disabled' : ''}>
+        <span class="role-choice-icon">${icon('headphones')}</span><span class="role-choice-title">${t('chooseListener')}</span><span class="role-choice-description">${t('listenerChoiceText')}</span>
+      </button>
+    </div></div>
+  </main>`;
+}
+let requestedModeHandled = false;
+async function openRequestedMode() {
+  if (requestedModeHandled) return;
+  requestedModeHandled = true;
+  const query = new URLSearchParams(location.search);
+  if (query.has('demo')) await setup(workspaceRole.value === 'speaker' ? 'presenter' : 'personal', true);
+  else if (query.get('mode') === 'presenter' && workspaceRole.value === 'speaker') await setup('presenter');
+  else if (query.get('mode') === 'listener' && workspaceRole.value === 'listener') await joinDialog();
+}
+async function chooseRole(role) {
+  if (state.choosingRole || workspaceRole.value) return;
+  state.choosingRole = true;
+  $('.role-gate')?.classList.add('is-leaving');
+  document.querySelectorAll('.role-choice').forEach(button => { button.disabled = true; });
+  await new Promise(resolve => setTimeout(resolve, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180));
+  workspaceRole.select(role); state.choosingRole = false; state.route = 'dashboard'; shell();
+  focusPageTitle();
+  await openRequestedMode();
+}
+function focusPageTitle() {
+  const heading = $('#main-content h1');
+  if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus({ preventScroll: true }); }
+}
+function switchRole() {
+  workspaceRole.select(workspaceRole.value === 'speaker' ? 'listener' : 'speaker');
+  // Keep the current session (including unsaved edits), library, account and settings.
+  state.accountMenu = false; state.route = 'dashboard'; shell(); focusPageTitle();
+}
+function closeAccountMenu() {
+  state.accountMenu = false; $('#account-menu')?.remove();
+  $('[data-action="account-menu"]')?.setAttribute('aria-expanded', 'false');
+}
+function accountControl() {
+  const speaker = workspaceRole.value === 'speaker';
+  return `<div class="account-control"><button class="user-card account-trigger" data-action="account-menu" aria-label="${t('accountMenu')}" aria-haspopup="menu" aria-expanded="${state.accountMenu}" aria-controls="account-menu">
+    <span class="avatar">${esc(state.user?.name.slice(0, 2).toUpperCase() || 'G')}</span><span class="user-details"><b>${esc(state.user?.name || t('guest'))}</b><span class="account-role">${t(speaker ? 'roleSpeaker' : 'roleListener')}</span></span>${icon('chevron', 'account-chevron')}</button>
+    ${state.accountMenu ? `<div class="account-menu" id="account-menu" role="menu" aria-label="${t('accountMenu')}">
+      <button role="menuitem" data-action="switch-role">${icon(speaker ? 'headphones' : 'mic')}<span>${t(speaker ? 'switchToListener' : 'switchToSpeaker')}</span></button>
+      <p>${t('switchNotice')}</p><div class="account-menu-divider"></div>
+      ${state.user ? `<button role="menuitem" data-action="account">${icon('settings')}<span>${t('settings')}</span></button><button role="menuitem" data-action="logout">${icon('person')}<span>${t('signOut')}</span></button>` : `<button role="menuitem" data-action="login">${icon('person')}<span>${t('signIn')}</span></button>`}
+    </div>` : ''}</div>`;
+}
+function setTheme(theme) {
+  state.theme = theme; localStorage.setItem('cc-theme', theme); document.body.dataset.theme = theme;
+  const control = $('.theme-switch');
+  if (control) {
+    control.dataset.theme = theme;
+    control.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.action === `theme-${theme}`)));
+  }
 }
 function shell() {
+  closeLanguagePicker();
   document.body.dataset.theme = state.theme;
   document.documentElement.lang = getLocale() === 'zh' ? 'zh-CN' : getLocale();
-  document.documentElement.dir = getLocale() === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.dir = isRtlLocale(getLocale()) ? 'rtl' : 'ltr';
   document.documentElement.style.setProperty('--caption-size', `${state.size}px`);
   native?.setBusy(!!state.current?.active || state.dirty);
+  if (!workspaceRole.value) { $('#app').innerHTML = roleChooser(); return; }
+  if (state.route === 'editor' && !state.current) state.route = 'library';
   const current = state.current;
   $('#app').innerHTML = `<div class="shell"><aside class="sidebar"><a class="brand" href="/" aria-label="ClearCaption">${brand}</a><nav class="nav-list" aria-label="Navigation">
     ${[['dashboard','home'],['live','mic'],['library','folder'],['settings','settings']].map(([route,name]) => `<button class="nav-item ${state.route === route || route === 'library' && state.route === 'editor' ? 'active' : ''}" data-route="${route}" title="${t(route)}">${icon(name)}<span>${t(route)}</span></button>`).join('')}
-    </nav><div class="sidebar-bottom"><div class="privacy-mini">${icon('shield')}${t('textOnly')}</div><div class="user-card"><button class="avatar" data-action="${state.user ? 'account' : 'login'}" aria-label="${t('signIn')}" style="border:0">${esc(state.user?.name.slice(0, 2).toUpperCase() || 'G')}</button><div class="user-details"><b>${esc(state.user?.name || t('guest'))}</b><button class="link-button" data-action="${state.user ? 'logout' : 'login'}">${t(state.user ? 'signOut' : 'signIn')}</button></div></div></div></aside>
+    </nav><div class="sidebar-bottom"><div class="privacy-mini">${icon('shield')}${t('textOnly')}</div>${accountControl()}</div></aside>
     <div class="main"><header class="topbar"><span class="breadcrumb">${t('workspace')} &nbsp; / &nbsp; ${t(state.route === 'editor' ? 'review' : state.route)}</span><div class="topbar-right">${current?.active ? `<button class="status ${current.paused ? 'paused' : ''}" data-action="back-live" style="background:none;border:0"><span class="status-dot"></span>${t(current.demo ? 'demo' : current.paused ? 'paused' : 'listening')}</button>` : `<span class="fine">${t('textOnly')}</span>`}<select id="interface-language" class="locale-select" aria-label="${t('interfaceLanguage')}">${options(getLocale())}</select></div></header><main class="content" id="main-content"></main></div></div>`;
   renderRoute();
 }
 function renderRoute() {
-  if (state.route === 'live' && !state.current) state.route = 'dashboard';
+  closeColorPicker();
+  titleEditor?.destroy(); titleEditor = null;
   if (state.route === 'editor' && !state.current) state.route = 'library';
   const views = { dashboard, liveView, library: libraryView, settings: settingsView, editor: editorView };
   $('#main-content').innerHTML = (state.route === 'live' ? liveView : views[state.route])();
   if (state.route === 'live') updateLive();
-  if (state.route === 'editor') resizeEntries();
+  if (state.route === 'editor') {
+    resizeEntries();
+    const session = state.current;
+    titleEditor = mountTitleEditor($('.session-title-field'), { label: t('title'), onCommit: title => commitSessionTitle(session, title), onInvalid: () => toast(t('INVALID_INPUT')) });
+  }
+  mountLanguagePickers();
+  if (state.route === 'settings') mountColorPickers({
+    getValue: kind => state.captionStyle[kind],
+    onChange: (kind, color) => {
+      state.captionStyle[kind] = color;
+      localStorage.setItem('cc-caption-style', JSON.stringify(state.captionStyle));
+      updateLive();
+    },
+  });
 }
-function sessionRows(sessions) {
-  if (!sessions.length) return `<div class="card empty">${icon('notes')}<h3>${t(state.filter ? 'noMatches' : 'emptyTitle')}</h3><p>${t('emptyText')}</p></div>`;
+function sessionRows(sessions, showSignIn = false) {
+  if (!sessions.length) return `<div class="card empty">${icon('notes')}<h3>${t(state.filter ? 'noMatches' : 'emptyTitle')}</h3>${showSignIn && !state.user ? `<div class="empty-actions">${btn('login','signIn',null,'small')}</div>` : ''}</div>`;
   return `<div class="card">${sessions.map(s => `<button class="session-row" data-open="${esc(s.id)}">${icon('notes')}<div><b>${esc(s.title)}</b><span>${date(s.created)} &nbsp; · &nbsp; ${time(s.duration)} &nbsp; · &nbsp; ${s.language === 'auto' ? t('autoLanguage') : languages[s.language] || s.language}</span></div>${s.demo ? `<small class="badge">${t('demo')}</small>` : ''}</button>`).join('')}</div>`;
 }
 function dashboard() {
-  return `<div class="page-intro"><div><div class="eyebrow">CLEARCAPTION</div><h1>${t('welcome')}</h1><p>${t('welcomeText')}</p></div>${state.current ? btn('back-live', state.current.active ? 'backLive' : 'review', 'notes', 'tint') : ''}</div>
-    ${!state.user ? `<div class="notice">${t('guestWelcome')}</div>` : ''}
-    <div class="mode-cards"><section class="card mode-card"><div class="mode-icon">${icon('mic')}</div><h2>${t('presenter')}</h2><p>${t('presenterText')}</p><div class="card-actions">${btn('presenter','startPresent','plus','primary')}</div></section><section class="card mode-card"><div class="mode-icon blue">${icon('headphones')}</div><h2>${t('listener')}</h2><p>${t('listenerText')}</p><div class="card-actions">${btn('join','joinClass','headphones','tint')}<button class="inline-link" data-action="personal">${t('listenOwn')}</button></div></section></div>
-    <section class="demo-strip">${icon('spark')}<div><h3>${t('demo')}</h3><p>${t('demoDescription')}</p></div>${btn('demo','tryDemo',null,'small')}</section>
+  return `<div class="page-intro"><div><h1 class="home-title">${t('welcome')}</h1></div>${state.current ? btn('back-live', state.current.active ? 'backLive' : 'review', 'notes', 'tint') : ''}</div>
+    <div class="mode-cards role-home">${workspaceRole.value === 'speaker' ? `<section class="card mode-card"><div class="mode-icon">${icon('mic')}</div><h2>${t('roleSpeaker')}</h2><div class="card-actions">${btn('presenter','startPresent','plus','primary')}</div></section>` : `<section class="card mode-card"><div class="mode-icon">${icon('headphones')}</div><h2>${t('joinClass')}</h2><p>${t('joinCodeHelp')}</p><div class="card-actions">${btn('join','joinClass','headphones','primary')}</div></section><section class="card mode-card"><div class="mode-icon blue">${icon('mic')}</div><h2>${t('listenOwn')}</h2><div class="card-actions">${btn('personal','listenOwn','mic','tint')}</div></section>`}</div>
+    <section class="demo-strip">${icon('spark')}<div><h3>${t('demo')}</h3></div>${btn('demo','tryDemo',null,'small')}</section>
     <div class="section-row"><h2>${t('recent')}</h2><button class="inline-link" data-route="library">${t('viewAll')}</button></div>${sessionRows(state.sessions.slice(0, 4))}
-    ${!state.config.aiReady ? `<p class="fine" style="margin-top:20px">${t('configureText')}</p>` : ''}`;
+    ${!state.config.aiReady ? `<p class="fine" style="margin-top:20px">${t('configure')}</p>` : ''}`;
 }
 function liveView() {
+  if (!state.current?.active) {
+    return `<div class="page-intro"><div><h1>${t('live')}</h1><p>${t('welcomeText')}</p></div>${state.current ? btn('back-live','review','notes','tint') : ''}</div>
+      <section class="card mode-card"><div class="mode-icon">${icon(workspaceRole.value === 'speaker' ? 'mic' : 'headphones')}</div><h2>${t(workspaceRole.value === 'speaker' ? 'startPresent' : 'joinClass')}</h2>${workspaceRole.value === 'listener' ? `<p>${t('joinCodeHelp')}</p>` : ''}<div class="card-actions">${workspaceRole.value === 'speaker' ? btn('presenter','startPresent','plus','primary') : `${btn('join','joinClass','headphones','primary')}${btn('personal','listenOwn','mic','tint')}`}</div></section>`;
+  }
   const s = state.current;
   return `<div class="page-intro"><div><div class="eyebrow">${t(s.role === 'listener' ? 'joined' : s.role === 'presenter' ? 'presenter' : 'personal')}</div><div class="live-heading"><h1>${esc(s.title)}</h1><span class="badge" id="elapsed">${time(s.duration || 0)}</span></div></div>${s.code ? `<button class="code-chip" data-action="copy-code" title="${t('copyCode')}">${t('code')}<b>${esc(s.code)}</b>${icon('copy')}</button>` : ''}</div>
     ${s.demo ? `<div class="notice sample">${t('demoBanner')}</div>` : ''}<div class="notice warning" id="live-error" ${state.error ? '' : 'hidden'}>${esc(state.error)}</div>
     <div class="live-grid"><section class="card caption-panel"><div class="panel-head"><h2>${t('liveCaption')}</h2><span class="status ${s.paused ? 'paused' : ''}" id="session-status"><span class="status-dot"></span>${t(s.paused ? 'paused' : 'listening')}</span></div><div class="caption-screen" id="caption-screen" aria-live="polite" aria-atomic="true"></div><div class="caption-footer"><span>${s.language === 'auto' ? t('autoLanguage') : languages[s.language]}</span><label class="toolbar-label">${t(s.language === 'auto' ? 'outputLanguage' : 'translation')}<select id="translation" ${s.language === 'auto' ? 'disabled' : ''}>${options(state.target, s.language !== 'auto')}</select></label></div></section><section class="card transcript-panel"><div class="panel-head"><h2>${t('transcript')}</h2><span class="fine" id="segment-count">${s.entries.length}</span></div><div class="transcript-list" id="transcript-list"></div></section></div>
-    <div class="live-controls"><div class="control-group">${s.role !== 'listener' ? btn('pause',s.paused ? 'resume' : 'pause',s.paused ? 'play' : 'pause') : ''}${btn('overlay','floating','display', state.overlay ? 'tint' : '')}</div><div class="control-group"><span class="fine">${t('textOnly')}</span>${btn('finish',s.role === 'listener' ? 'leave' : 'end','stop','danger',state.finishing ? 'disabled' : '')}</div></div>`;
+    <div class="live-controls"><div class="control-group">${s.role !== 'listener' ? btn('pause',s.paused ? 'continueSession' : 'pause',s.paused ? 'play' : 'pause') : ''}${btn('overlay','floating','display', state.overlay ? 'tint' : '')}</div><div class="control-group"><span class="fine">${t('textOnly')}</span>${btn('finish',s.role === 'listener' ? 'leave' : 'end','stop','danger',state.finishing ? 'disabled' : '')}</div></div>`;
 }
 function updateLive() {
   const s = state.current;
   if (!s) return;
-  const { text, translation: translated, pending: translating, failed } = captionText(s, state.target, state.partial);
+  const { text, translation: translated, pending: translating, failed } = captionText(s, state.target, state.partial, state.preview);
   if ($('#caption-screen')) {
+    // Interim hypotheses change often; announce only finalized captions to screen readers.
+    $('#caption-screen').setAttribute('aria-live', state.partial ? 'off' : 'polite');
     $('#caption-screen').innerHTML = text ? `<p class="original">${esc(text)}</p>${translated ? `<p class="translated">${esc(translated)}</p>` : ''}` : `<div class="waiting-block"><div class="wave"><i></i><i></i><i></i><i></i></div><b>${t(failed ? 'translationFailed' : translating ? 'translatingCaption' : 'waiting')}</b><p>${t(translating ? 'autoHint' : 'waitingHint')}</p></div>`;
     const list = $('#transcript-list');
     const bottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
@@ -113,29 +217,32 @@ function updateLive() {
 }
 function editorView() {
   const s = state.current;
-  return `<div class="page-intro"><div><div class="eyebrow">${t('review')}</div><h1>${esc(s.title)}</h1><div class="stats-row"><span>${date(s.created)}</span><span>${t('duration')}: <b>${time(s.duration)}</b></span><span>${t('words')}: <b>${s.entries.length}</b></span><span id="save-status">${t(state.dirty ? 'unsaved' : 'saved')}</span></div></div><div class="control-group">${btn('export','export','download')}${btn('save',state.user ? 'save' : 'saveAccount','check','primary')}</div></div>
+  return `<div class="page-intro review-intro"><div class="review-heading"><div class="eyebrow">${t('review')}</div>${editableTitleMarkup(s.title,t('title'))}<div class="stats-row"><span>${date(s.created)}</span><span>${t('duration')}: <b>${time(s.duration)}</b></span><span>${t('words')}: <b>${s.entries.length}</b></span></div></div><div class="control-group">${btn('export','export','download')}${btn('save',state.user ? 'save' : 'saveAccount','check','primary')}</div></div>
     ${s.demo ? `<div class="notice sample">${t('demoBanner')}</div>` : ''}${!state.user ? `<div class="notice">${t('guestHint')}</div>` : ''}
-    <div class="editor-grid"><section class="card editor-panel"><div class="panel-head"><h2>${t('transcript')}</h2><span class="fine">${s.language === 'auto' ? t('autoLanguage') : languages[s.language]}</span></div><div style="padding:15px 22px 5px"><label class="field">${t('title')}<input id="session-title" value="${esc(s.title)}" maxlength="160"></label><p class="fine" style="margin-top:12px">${t('editHint')}</p></div><div class="editor-scroll">${s.entries.length ? s.entries.map(e => `<div class="edit-entry"><label><span class="timestamp">${time(e.time)}</span><textarea data-entry="${esc(e.id)}" aria-label="${t('transcript')} ${time(e.time)}" maxlength="6000">${esc(e.text)}</textarea></label></div>`).join('') : `<div class="empty"><p>${t('emptyText')}</p></div>`}</div></section>
+    <div class="editor-grid"><section class="card editor-panel"><div class="panel-head"><h2>${t('transcript')}</h2><span class="fine">${s.language === 'auto' ? t('autoLanguage') : languages[s.language]}</span></div><div style="padding:15px 22px 5px"><p class="fine" style="margin-top:12px">${t('editHint')}</p></div><div class="editor-scroll">${s.entries.length ? s.entries.map(e => `<div class="edit-entry"><label><span class="timestamp">${time(e.time)}</span><textarea data-entry="${esc(e.id)}" aria-label="${t('transcript')} ${time(e.time)}" maxlength="6000">${esc(e.text)}</textarea></label></div>`).join('') : `<div class="empty"><p>${t('emptyText')}</p></div>`}</div></section>
     <section class="card editor-panel"><div class="panel-head"><h2>${t('notes')}</h2>${icon('spark')}</div><div class="notes-tools"><select id="notes-language" aria-label="${t('notesLanguage')}">${options(s.notesLanguage || getLocale())}</select>${btn('generate',state.generating ? 'generating' : s.demo ? 'loadSample' : 'generate','spark','tint small',state.generating ? 'disabled' : '')}</div><textarea id="notes-text" aria-label="${t('notes')}" maxlength="100000" placeholder="${t('notesPlaceholder')}">${esc(s.notes || '')}</textarea><div class="editor-foot">${t(s.demo ? 'sampleNotes' : 'reviewAI')}</div></section></div>`;
 }
 function libraryView() {
   const filtered = state.sessions.filter(s => s.title.toLowerCase().includes(state.filter.toLowerCase()));
-  return `<div class="page-intro"><div><h1>${t('library')}</h1><p>${t('emptyText')}</p></div>${btn('presenter','newSession','plus','primary')}</div><div class="section-row"><label class="search-box">${icon('search')}<input id="search-sessions" value="${esc(state.filter)}" placeholder="${t('search')}" aria-label="${t('search')}"></label>${!state.user ? btn('login','signIn',null,'small') : ''}</div><div id="session-results">${sessionRows(filtered)}</div>${state.current && !state.current.active ? `<div style="margin-top:20px">${btn('back-live','review','notes','tint')}</div>` : ''}`;
+  return `<div class="page-intro"><div><h1>${t('library')}</h1><p>${t('emptyText')}</p></div>${btn('new-session','newSession','plus','primary')}</div><div class="section-row"><label class="search-box">${icon('search')}<input id="search-sessions" value="${esc(state.filter)}" placeholder="${t('search')}" aria-label="${t('search')}"></label></div><div id="session-results">${sessionRows(filtered, true)}</div>${state.current && !state.current.active ? `<div style="margin-top:20px">${btn('back-live','review','notes','tint')}</div>` : ''}`;
 }
 function settingsView() {
-  return `<div class="page-intro"><div><h1>${t('settings')}</h1><p>${t('tagline')}</p></div></div><section class="card settings-card"><h2>${t('appearance')}</h2><div class="setting-row"><label for="theme">${t('theme')}</label><select id="theme"><option value="light" ${state.theme === 'light' ? 'selected' : ''}>${t('light')}</option><option value="dark" ${state.theme === 'dark' ? 'selected' : ''}>${t('dark')}</option></select></div><div class="setting-row"><label for="caption-size">${t('captionSize')} <span id="size-value">${state.size}px</span></label><input type="range" id="caption-size" min="24" max="54" value="${state.size}"></div><p class="fine">${t('desktopShortcuts')}</p></section>
-    <section class="card settings-card"><h2>${t('service')}</h2><div class="notice ${state.config.aiReady ? '' : 'warning'}"><b>${t(state.config.aiReady ? 'ready' : 'configure')}</b>${state.config.aiReady ? t('privacyText') : t('configureText')}</div><p class="fine">${t(state.config.storage === 'local' ? 'localService' : 'cloudService')}</p>${native ? `<div class="setting-column"><label class="field">${t('serverAddress')}<input id="service-url" type="url" value="${esc(state.serviceURL)}" placeholder="https://…" ${state.current?.active ? 'disabled' : ''}></label><p class="fine">${t('serviceHint')}</p>${btn('set-service','apply',null,'small',state.current?.active ? 'disabled' : '')}</div><div class="setting-column"><label class="field">${t('key')}<input id="service-key" type="password" autocomplete="off" placeholder="sk-…" ${state.serviceURL ? 'disabled' : ''}></label><p class="fine">${t('keyHint')}</p>${btn('set-key','save',null,'small',state.serviceURL ? 'disabled' : '')}</div>` : ''}</section>
+  return `<div class="page-intro"><div><h1>${t('settings')}</h1></div></div><section class="card settings-card"><h2>${t('appearance')}</h2><div class="setting-row"><span id="theme-label">${t('theme')}</span><div class="theme-switch" data-theme="${state.theme}" role="group" aria-labelledby="theme-label"><span class="theme-switch-thumb" aria-hidden="true"></span><button type="button" data-action="theme-dark" aria-label="${t('dark')}" aria-pressed="${state.theme === 'dark'}">${icon('moon')}</button><button type="button" data-action="theme-light" aria-label="${t('light')}" aria-pressed="${state.theme === 'light'}">${icon('sun')}</button></div></div></section>
+    <section class="card settings-card floating-settings"><h2>${t('floating')}</h2><div class="setting-row"><label for="caption-size">${t('captionSize')}</label><div class="caption-size-control"><output id="size-value" for="caption-size">${state.size}px</output><input type="range" id="caption-size" min="14" max="54" value="${state.size}"></div></div><div class="setting-row"><span>${t('highlightColor')}</span>${colorButtonMarkup('highlight',state.captionStyle.highlight)}</div><div class="setting-row"><span>${t('captionColor')}</span>${colorButtonMarkup('color',state.captionStyle.color)}</div>${native ? `<p class="fine" style="margin-top:15px">${t('desktopShortcuts')}</p>` : ''}</section>
+    <section class="card settings-card"><h2>${t('service')}</h2><div class="notice ${state.config.aiReady ? '' : 'warning'}"><b>${t(state.config.aiReady ? 'ready' : 'configure')}</b>${state.config.aiReady ? t('privacyText') : t('configureText')}</div><p class="fine">${t(state.config.storage === 'local' ? 'localService' : 'cloudService')}</p>${native ? `<div class="setting-column"><label class="field">${t('serverAddress')}<input id="service-url" type="url" value="${esc(state.serviceURL)}" placeholder="https://…" ${state.current?.active ? 'disabled' : ''}></label><p class="fine">${t('serviceHint')}</p>${btn('set-service','apply',null,'small',state.current?.active ? 'disabled' : '')}</div><div class="setting-column"><label class="field">${t('key')}<input id="service-key" type="password" autocomplete="off" placeholder="Gemini API key" ${state.serviceURL ? 'disabled' : ''}></label><p class="fine">${t('keyHint')}</p>${btn('set-key','save',null,'small',state.serviceURL ? 'disabled' : '')}</div>` : ''}</section>
     <section class="card settings-card"><h2>${t('privacyTitle')}</h2><p class="fine">${t('privacyText')}</p><p class="fine" style="margin-top:12px">${t('loginHint')}</p>${state.user ? `<div class="setting-row" style="margin-top:20px"><span>${esc(state.user.email)}</span>${btn('logout','signOut',null,'small')}</div>` : `<div style="margin-top:20px">${btn('login','signIn',null,'small')}</div>`}</section>`;
 }
 function resizeEntries() {
   document.querySelectorAll('[data-entry]').forEach(el => { el.style.height = 'auto'; el.style.height = `${Math.min(300, el.scrollHeight + 4)}px`; });
 }
 function modal(content) {
+  closeColorPicker();
   modalReturnFocus = document.activeElement;
   $('#modal-root').innerHTML = `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button class="modal-close" data-action="close-modal" aria-label="${t('close')}">${icon('close')}</button>${content}</section></div>`;
-  setTimeout(() => $('.modal input, .modal select, .modal .button')?.focus(), 0);
+  mountLanguagePickers();
+  setTimeout(() => $('.modal input, .modal .cc-language-trigger, .modal .button')?.focus(), 0);
 }
-function closeModal() { $('#modal-root').innerHTML = ''; modalReturnFocus?.focus?.(); }
+function closeModal() { closeLanguagePicker(); $('#modal-root').innerHTML = ''; modalReturnFocus?.focus?.(); }
 function confirmDialog(title, action, label = 'end') {
   modal(`<h2 id="modal-title">${t(label)}</h2><p>${title}</p><div class="modal-actions">${btn('close-modal','cancel')}${btn(action,label,null,'primary')}</div>`);
 }
@@ -143,6 +250,7 @@ function login(register = false) {
   modal(`<h2 id="modal-title">${t(register ? 'register' : 'signIn')}</h2><p>${t('accountNeed')}</p><form id="auth-form" data-register="${register}">${register ? `<label class="field">${t('name')}<input name="name" autocomplete="name" maxlength="80" required></label>` : ''}<label class="field">${t('email')}<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label class="field">${t('password')}<input name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" minlength="10" maxlength="256" required placeholder="${t('passwordHint')}"></label><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t(register ? 'register' : 'signIn')}</button></form><div class="form-footer"><button data-action="${register ? 'login' : 'register'}">${t(register ? 'signIn' : 'register')}</button></div><div class="modal-actions">${btn('close-modal','continueGuest')}</div>`);
 }
 async function canReplace() {
+  await titleSaveQueue;
   if (state.current?.active) { state.route = 'live'; shell(); return false; }
   if (state.dirty) {
     const yes = await new Promise(resolve => {
@@ -167,6 +275,50 @@ async function joinDialog() {
   modal(`<h2 id="modal-title">${t('joinClass')}</h2><p>${t('codeHint')}</p><form id="join-form"><label class="field">${t('code')}<input name="code" maxlength="6" minlength="6" pattern="[A-Za-z2-9]{6}" autocomplete="off" required style="font-size:26px;letter-spacing:5px;text-transform:uppercase"></label><label class="field">${t('outputLanguage')}<select name="target">${options(state.target)}</select></label><p class="fine">${t('guestHint')}</p><div class="error-message" role="alert"></div><button class="button primary" type="submit">${t('joinClass')}</button></form>`);
 }
 function track(promise) { pending.add(promise); promise.finally(() => pending.delete(promise)); return promise; }
+function schedulePreview(s) {
+  if (!state.partial || !needsTranslation(s, state.target) || previewTimer || previewBusy) return;
+  previewTimer = setTimeout(async () => {
+    previewTimer = null;
+    if (state.current !== s || !s.active || !state.partial) return;
+    const source = state.partial, target = state.target;
+    if (source === previewLastText && target === previewLastTarget) return;
+    previewBusy = true; previewLastAt = Date.now(); previewLastText = source; previewLastTarget = target;
+    try {
+      const result = await api('/api/translate', { method: 'POST', body: { text: source, language: target } });
+      if (state.current === s && state.target === target &&
+          (state.partial.startsWith(source) || !state.partial && !s.entries.at(-1)?.translations?.[target])) {
+        state.preview = result.text; updateLive();
+      }
+    } catch { /* Final translation is still attempted when the sentence ends. */ }
+    finally {
+      previewBusy = false;
+      if (state.current === s && state.partial && (state.partial !== source || state.target !== target)) schedulePreview(s);
+    }
+  }, Math.max(0, 1000 - (Date.now() - previewLastAt)));
+}
+function publishDraft(s, text) {
+  if (!s.room || s.role !== 'presenter') return;
+  if (text && draftTimer) return;
+  if (!text) { clearTimeout(draftTimer); draftTimer = null; }
+  const send = value => {
+    draftLastAt = Date.now();
+    track(api(`/api/rooms/${s.room}/draft`, { method: 'POST', body: { text: value, revision: ++draftRevision } })
+      .catch(e => { if (state.current === s && s.active) { state.error = errorText(e); updateLive(); } }));
+  };
+  if (!text) send('');
+  else draftTimer = setTimeout(() => {
+    draftTimer = null;
+    if (state.current === s && s.active && state.partial) send(state.partial);
+  }, Math.max(0, 450 - (Date.now() - draftLastAt)));
+}
+function receivePartial(s, text) {
+  if (state.current !== s) return;
+  if (text && !state.partial) state.preview = '';
+  state.partial = text;
+  schedulePreview(s);
+  if (s.role === 'presenter') publishDraft(s, text);
+  updateLive();
+}
 async function publishEntry(s, entry) {
   if (!s.room || s.role !== 'presenter') return;
   try { await api(`/api/rooms/${s.room}/segments`, { method: 'POST', body: entry }); }
@@ -180,7 +332,7 @@ async function translateEntry(s, entry, target) {
   try {
     const result = await api('/api/translate', { method: 'POST', body: { text: entry.text, language: target } });
     entry.translations[target] = result.text;
-    if (state.current === s) updateLive();
+    if (state.current === s) { if (!state.partial) state.preview = ''; updateLive(); }
     if (s.active) await publishEntry(s, entry);
   } catch (e) { entry.translationErrors = { ...entry.translationErrors, [target]: true }; if (state.current === s) { state.error = errorText(e); updateLive(); } }
   finally { translations.delete(id); }
@@ -194,7 +346,7 @@ function appendEntry(s, entry) {
 function demoTick(s) {
   if (state.current !== s || !s.active || s.paused) return;
   if (s.demoIndex >= sampleCount) { clearInterval(demoTimer); return; }
-  appendEntry(s, sampleEntry(s.demoIndex++, s.language));
+  appendEntry(s, { ...sampleEntry(s.demoIndex++, s.language), time: sessionClocks.get(s)?.elapsed() || 0 });
 }
 async function startSession(data) {
   const isDemo = data.demo === 'on';
@@ -212,29 +364,42 @@ async function startSession(data) {
     }
     if (!isDemo) {
       speech = new SpeechSession({ api, language: s.language,
-        onPartial: text => { state.partial = text; if (state.current === s) updateLive(); },
+        onPartial: text => receivePartial(s, text),
         onFinal: entry => { if (state.current === s) appendEntry(s, entry); else s.entries.push(entry); },
-        onError: code => { state.error = errorText(code); s.paused = true; if (state.current === s) shell(); },
+        onError: code => { state.error = errorText(code); setSessionPaused(s, true); if (state.current === s) shell(); },
       });
       await speech.start();
+      sessionClocks.set(s, speech.clock);
     }
   } catch (e) {
     speech?.stop(); speech = null;
     if (createdRoom) await api(`/api/rooms/${createdRoom.id}/end`, { method: 'POST', body: {} }).catch(() => {});
     throw e;
   }
-  state.current = s; state.route = 'live'; state.partial = ''; state.error = ''; setDirty(); closeModal(); shell();
+  state.current = s; state.route = 'live'; state.partial = ''; state.preview = ''; state.error = '';
+  previewLastText = ''; previewLastTarget = ''; draftRevision = 0; setDirty(); closeModal(); shell();
   for (const entry of s.entries) track((async () => { await publishEntry(s, entry); await translateEntry(s, entry, state.target); })());
-  if (isDemo) { demoTick(s); demoTimer = setInterval(() => demoTick(s), 4200); }
   startClock(s);
+  if (isDemo) { demoTick(s); demoTimer = setInterval(() => demoTick(s), 4200); }
+}
+function setSessionPaused(s, paused) {
+  s.paused = paused;
+  const clock = sessionClocks.get(s);
+  clock?.setPaused(paused);
+  if (clock) s.duration = clock.elapsed();
 }
 function startClock(s) {
   clearInterval(timer);
-  timer = setInterval(() => {
+  const clock = sessionClocks.get(s) || new SessionClock({ paused: !!s.paused,
+    elapsed: s.role === 'listener' ? Math.max(0, Date.now() - s.started) : 0 });
+  sessionClocks.set(s, clock);
+  const tick = () => {
     if (!s.active) return;
-    s.duration = Math.max(Date.now() - s.started, s.demo ? (s.entries.at(-1)?.time || 0) : 0);
+    s.duration = clock.elapsed();
     if ($('#elapsed')) $('#elapsed').textContent = time(s.duration);
-  }, 1000);
+  };
+  tick();
+  timer = setInterval(tick, 1000);
 }
 async function joinSession(data) {
   const result = await api('/api/rooms/join', { method: 'POST', body: { code: data.code } });
@@ -243,7 +408,8 @@ async function joinSession(data) {
   const s = { id: crypto.randomUUID(), title: room.title, room: room.id, code: room.code,
     role: 'listener', memberToken: result.token, language: room.language, demo: room.demo,
     entries: [], notes: '', notesLanguage: getLocale(), created: room.started, started: room.started, active: true, duration: 0 };
-  state.current = s; state.route = 'live'; state.error = ''; state.partial = ''; setDirty(); closeModal(); shell(); startClock(s);
+  state.current = s; state.route = 'live'; state.error = ''; state.partial = ''; state.preview = '';
+  previewLastText = ''; previewLastTarget = ''; setDirty(); closeModal(); shell(); startClock(s);
   pollRoom(s);
 }
 async function pollRoom(s) {
@@ -253,6 +419,9 @@ async function pollRoom(s) {
     if (!s.active) return;
     const existing = new Map(s.entries.map(e => [e.id,e]));
     s.entries = result.entries.map(e => ({ ...e, translations: { ...existing.get(e.id)?.translations, ...e.translations }, translationErrors: existing.get(e.id)?.translationErrors || {} }));
+    const liveText = result.draft?.text || '';
+    if (liveText !== state.partial) receivePartial(s, liveText);
+    if (!liveText && s.entries.at(-1)?.translations?.[state.target]) state.preview = '';
     state.error = ''; updateLive();
     for (const entry of s.entries.slice(-6)) if (!entry.translations?.[state.target] && needsTranslation(s, state.target) && !s.demo) track(translateEntry(s, entry, state.target));
     if (result.room.ended || result.room.expired) { toast(t('ROOM_ENDED')); await finishSession(false); return; }
@@ -260,17 +429,19 @@ async function pollRoom(s) {
     state.error = errorText(e); updateLive();
     if (['FORBIDDEN','ROOM_NOT_FOUND','AUTH_REQUIRED'].includes(e.message)) { await finishSession(false); return; }
   }
-  if (s.active) pollTimer = setTimeout(() => pollRoom(s), 1800);
+  if (s.active) pollTimer = setTimeout(() => pollRoom(s), 600);
 }
 async function togglePause() {
   const s = state.current;
   if (!s?.active || state.finishing || s.role === 'listener') return;
   if (!s.demo && speech?.stopped) { toast(t('CONNECTION_FAILED')); return; }
-  s.paused = !s.paused; speech?.pause(s.paused); shell();
+  setSessionPaused(s, !s.paused); speech?.pause(s.paused); shell();
 }
 async function finishSession(endHost = true) {
   if (state.finishing || !state.current?.active) return;
   const s = state.current;
+  sessionClocks.get(s)?.setPaused(true);
+  s.duration = sessionClocks.get(s)?.elapsed() ?? s.duration;
   state.finishing = true; closeModal(); renderRoute();
   clearInterval(demoTimer); clearTimeout(pollTimer); clearInterval(timer);
   if (speech) {
@@ -282,11 +453,50 @@ async function finishSession(endHost = true) {
     try { await api(`/api/rooms/${s.room}/end`, { method: 'POST', body: {} }); }
     catch (e) { toast(errorText(e)); }
   }
-  s.active = false; s.duration = Math.max(s.duration, s.entries.at(-1)?.time || 0); state.partial = '';
-  state.finishing = false; state.overlay = false; native?.overlay({ visible: false }); $('#browser-overlay').hidden = true;
+  s.active = false; s.duration = Math.max(s.duration, s.entries.at(-1)?.time || 0); state.partial = ''; state.preview = '';
+  clearTimeout(previewTimer); clearTimeout(draftTimer); previewTimer = draftTimer = null;
+  state.finishing = false; state.overlay = false; hideOverlay();
   state.route = 'editor'; setDirty(); shell();
   if (state.user) await saveCurrent(false);
 }
+function commitSessionTitle(session, title) {
+  if (session.title === title) return;
+  const owner = state.user?.id;
+  let context = pendingTitleEdits.get(session);
+  if (!context) {
+    context = { priorDirty: state.current === session ? state.dirty : true, nonTitle: JSON.stringify({ ...session, title: '' }), pending: 0 };
+    pendingTitleEdits.set(session, context);
+  }
+  session.title = title;
+  if (state.current === session) setDirty();
+  if (!owner) { pendingTitleEdits.delete(session); return; }
+  context.pending++;
+  const snapshot = structuredClone(session);
+  titleSaveQueue = titleSaveQueue.then(async () => {
+    // Do not rename into another account if sign-out occurred during a request.
+    if (state.user?.id !== owner) return;
+    while (state.saving) await new Promise(resolve => setTimeout(resolve, 40));
+    if (state.user?.id !== owner) return;
+    const existing = state.sessions.find(saved => saved.id === session.id);
+    if (existing) {
+      await api(`/api/sessions/${session.id}/title`, { method: 'POST', body: { title } });
+      if (state.user?.id !== owner) return;
+      existing.title = title;
+    } else {
+      await api('/api/sessions', { method: 'POST', body: snapshot });
+      if (state.user?.id !== owner) return;
+      await loadSessions();
+    }
+    // Update an already-visible library row without rerendering someone else's input.
+    document.querySelectorAll('[data-open]').forEach(row => { if (row.dataset.open === session.id) row.querySelector('b').textContent = title; });
+    if (state.current === session && JSON.stringify(session) === JSON.stringify(snapshot)) {
+      const sameOtherFields = JSON.stringify({ ...session, title: '' }) === context.nonTitle;
+      if ((!context.priorDirty && sameOtherFields) || !existing) setDirty(false);
+    }
+  }).catch(error => { if (state.user?.id === owner) toast(errorText(error)); })
+    .finally(() => { context.pending--; if (!context.pending) pendingTitleEdits.delete(session); });
+}
+
 async function saveCurrent(show = true) {
   if (!state.user) { login(); return; }
   const s = state.current;
@@ -339,13 +549,77 @@ function downloadText(content, extension) {
 }
 function exportTranscript() { downloadText(`${state.current.title}\n\n${state.current.entries.map(e => `[${time(e.time)}] ${e.text}${state.target !== state.current.language && e.translations[state.target] ? '\n' + e.translations[state.target] : ''}`).join('\n\n')}`, 'txt'); }
 function sendOverlay(text, translation) {
-  if (native) native.overlay({ visible: true, text, translation, size: state.size });
-  else { const el = $('#browser-overlay'); el.hidden = false; el.innerHTML = `${esc(text)}${translation ? `<p>${esc(translation)}</p>` : ''}`; }
+  const data = { visible: true, text, translation, size: state.size, ...state.captionStyle };
+  if (native) native.overlay(data);
+  else {
+    const el = $('#browser-overlay');
+    applyCaptionStyle(el, data);
+    $('#browser-caption-text span').textContent = text;
+    $('#browser-caption-translation span').textContent = translation;
+    $('#browser-caption-translation').hidden = !translation;
+    el.hidden = false;
+    if (!el.dataset.positioned) {
+      el.dataset.positioned = 'true';
+      try {
+        const saved = JSON.parse(localStorage.getItem('cc-overlay-position'));
+        if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) placeBrowserOverlay(saved.x, saved.y);
+      } catch { /* An invalid saved position falls back to the bottom center. */ }
+    }
+    if (el.style.top) {
+      const bounds = el.getBoundingClientRect();
+      placeBrowserOverlay(bounds.left, bounds.top);
+    }
+  }
+}
+function placeBrowserOverlay(x, y, save = false) {
+  const el = $('#browser-overlay');
+  const left = Math.max(0, Math.min(x, window.innerWidth - el.offsetWidth));
+  const top = Math.max(0, Math.min(y, window.innerHeight - el.offsetHeight));
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  el.style.bottom = 'auto';
+  el.style.transform = 'none';
+  if (save) localStorage.setItem('cc-overlay-position', JSON.stringify({ x: left, y: top }));
+}
+$('#browser-overlay').addEventListener('pointerdown', event => {
+  if (!event.target.closest('.overlay-grip, .overlay-caption-lines')) return;
+  const el = $('#browser-overlay'), rect = el.getBoundingClientRect();
+  const startX = event.clientX, startY = event.clientY;
+  event.preventDefault();
+  const move = next => placeBrowserOverlay(rect.left + next.clientX - startX, rect.top + next.clientY - startY);
+  const end = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    const bounds = el.getBoundingClientRect();
+    placeBrowserOverlay(bounds.left, bounds.top, true);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+});
+$('#browser-overlay').addEventListener('keydown', event => {
+  const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (!directions[event.key]) return;
+  event.preventDefault();
+  const bounds = $('#browser-overlay').getBoundingClientRect(), step = event.shiftKey ? 60 : 20;
+  placeBrowserOverlay(bounds.left + directions[event.key][0] * step, bounds.top + directions[event.key][1] * step, true);
+});
+window.addEventListener('resize', () => {
+  const el = $('#browser-overlay');
+  if (el.hidden || !el.style.top) return;
+  const bounds = el.getBoundingClientRect();
+  placeBrowserOverlay(bounds.left, bounds.top, true);
+});
+function hideOverlay() {
+  native?.overlay({ visible: false });
+  $('#browser-overlay').hidden = true;
 }
 async function toggleOverlay() {
+  if (!state.current?.active) return;
   state.overlay = !state.overlay;
-  if (!state.overlay) { native?.overlay({ visible: false }); $('#browser-overlay').hidden = true; }
-  else { if (!native) toast(t('browserOverlay')); updateLive(); }
+  if (!state.overlay) hideOverlay();
+  else updateLive();
   if (state.route === 'live') renderRoute();
 }
 document.addEventListener('click', async event => {
@@ -353,16 +627,22 @@ document.addEventListener('click', async event => {
   const open = event.target.closest('[data-open]')?.dataset.open;
   const action = event.target.closest('[data-action]')?.dataset.action;
   try {
+    if (state.accountMenu && action !== 'account-menu' && action !== 'switch-role') closeAccountMenu();
     if (route) {
-      if (route === 'live' && !state.current) { await setup('presenter'); return; }
-      state.route = route === 'live' && !state.current.active ? 'editor' : route; shell(); return;
+      state.route = route; shell(); return;
     }
     if (open) {
       if (!await canReplace()) return;
       state.current = structuredClone(state.sessions.find(s => s.id === open));
       state.route = 'editor'; setDirty(false); shell(); return;
     }
+    if (event.target.closest('[data-action="choose-role"]')) { await chooseRole(event.target.closest('[data-role]').dataset.role); return; }
     switch (action) {
+      case 'account-menu': state.accountMenu = !state.accountMenu; shell(); if (state.accountMenu) $('#account-menu [role="menuitem"]')?.focus(); break;
+      case 'switch-role': switchRole(); break;
+      case 'new-session': state.route = 'dashboard'; shell(); break;
+      case 'theme-dark': setTheme('dark'); break;
+      case 'theme-light': setTheme('light'); break;
       case 'close-modal': case 'discard': closeModal(); break;
       case 'login': login(); break;
       case 'register': login(true); break;
@@ -371,11 +651,11 @@ document.addEventListener('click', async event => {
         if (state.current?.active) { toast(t('endConfirm')); return; }
         if (!await canReplace()) return;
         await api('/api/auth/logout', { method: 'POST', body: {} });
-        state.user = null; state.token = ''; state.sessions = []; state.current = null; sessionStorage.removeItem('cc-token'); state.route = 'dashboard'; shell(); break;
-      case 'presenter': await setup('presenter'); break;
-      case 'personal': await setup('personal'); break;
-      case 'demo': await setup('presenter', true); break;
-      case 'join': await joinDialog(); break;
+        state.user = null; state.token = ''; state.sessions = []; state.current = null; sessionStorage.removeItem('cc-token'); state.route = 'dashboard'; workspaceRole.clear(); state.accountMenu = false; shell(); break;
+      case 'presenter': if (workspaceRole.value === 'speaker') await setup('presenter'); break;
+      case 'personal': if (workspaceRole.value === 'listener') await setup('personal'); break;
+      case 'demo': await setup(workspaceRole.value === 'speaker' ? 'presenter' : 'personal', true); break;
+      case 'join': if (workspaceRole.value === 'listener') await joinDialog(); break;
       case 'back-live': if (state.current) { state.route = state.current.active ? 'live' : 'editor'; shell(); } break;
       case 'pause': await togglePause(); break;
       case 'finish': confirmDialog(t('endConfirm'), 'finish-confirmed'); break;
@@ -427,12 +707,13 @@ document.addEventListener('change', event => {
   const el = event.target;
   if (el.id === 'interface-language') { setLocale(el.value); shell(); }
   if (el.id === 'translation') {
-    state.target = el.value; localStorage.setItem('cc-translation', el.value); updateLive();
+    state.target = el.value; state.preview = ''; previewLastTarget = ''; localStorage.setItem('cc-translation', el.value); updateLive();
+    if (state.current?.active) schedulePreview(state.current);
     const s = state.current;
     if (s && !s.demo) for (const entry of s.entries.slice(-6)) track(translateEntry(s, entry, el.value));
   }
   if (el.id === 'notes-language') { state.current.notesLanguage = el.value; setDirty(); }
-  if (el.id === 'theme') { state.theme = el.value; localStorage.setItem('cc-theme', el.value); document.body.dataset.theme = el.value; }
+  
 });
 document.addEventListener('input', event => {
   const el = event.target;
@@ -441,17 +722,23 @@ document.addEventListener('input', event => {
     document.documentElement.style.setProperty('--caption-size', `${el.value}px`); updateLive();
   }
   if (el.id === 'notes-text') { state.current.notes = el.value; setDirty(); }
-  if (el.id === 'session-title') { state.current.title = el.value; setDirty(); }
   if (el.dataset.entry) {
     const entry = state.current.entries.find(e => e.id === el.dataset.entry);
     if (entry) { entry.text = el.value; entry.translations = {}; setDirty(); el.style.height = 'auto'; el.style.height = `${Math.min(300, el.scrollHeight + 4)}px`; }
   }
   if (el.id === 'search-sessions') {
     state.filter = el.value;
-    $('#session-results').innerHTML = sessionRows(state.sessions.filter(s => s.title.toLowerCase().includes(el.value.toLowerCase())));
+    $('#session-results').innerHTML = sessionRows(state.sessions.filter(s => s.title.toLowerCase().includes(el.value.toLowerCase())), true);
   }
 });
 document.addEventListener('keydown', event => {
+  if (state.accountMenu && event.key === 'Escape') { closeAccountMenu(); $('[data-action="account-menu"]')?.focus(); return; }
+  if (state.accountMenu && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    const items = [...document.querySelectorAll('#account-menu [role="menuitem"]')];
+    const current = items.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    event.preventDefault(); items[next]?.focus(); return;
+  }
   if (!$('.modal')) return;
   if (event.key === 'Escape') { event.preventDefault(); $('.modal-close')?.click(); }
   if (event.key === 'Tab') {
@@ -461,7 +748,7 @@ document.addEventListener('keydown', event => {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
   }
 });
-window.addEventListener('beforeunload', event => { if (state.current?.active || state.dirty) { event.preventDefault(); event.returnValue = ''; } });
+window.addEventListener('beforeunload', event => { if (state.current?.active || state.dirty || titleEditor?.dirty) { event.preventDefault(); event.returnValue = ''; } });
 window.addEventListener('pagehide', () => speech?.stop());
 native?.onShortcut(action => { if (action === 'pause') togglePause(); else if (action === 'overlay' && state.current?.active) toggleOverlay(); });
 
@@ -474,8 +761,5 @@ try {
     catch { state.token = ''; sessionStorage.removeItem('cc-token'); }
   }
   shell();
-  const query = new URLSearchParams(location.search);
-  if (query.has('demo')) await setup('presenter', true);
-  else if (query.get('mode') === 'presenter') await setup('presenter');
-  else if (query.get('mode') === 'listener') await joinDialog();
+  if (workspaceRole.value) await openRequestedMode();
 } catch (e) { toast(errorText(e)); }

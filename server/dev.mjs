@@ -8,14 +8,14 @@ import { handleAPI } from './api.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 if (existsSync(path.join(root, '.env'))) {
   for (const line of readFileSync(path.join(root, '.env'), 'utf8').split('\n')) {
-    const match = line.match(/^([A-Z_]+)=(.*)$/);
-    if (match && !process.env[match[1]]) process.env[match[1]] = match[2].replace(/^["']|["']$/g, '');
+    const match = line.trim().match(/^([A-Z_]+)=(.*)$/);
+    if (match && !process.env[match[1]]) process.env[match[1]] = match[2].trim().replace(/^["']|["']$/g, '');
   }
 }
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
 export async function startServer({ port = 3000, host = '127.0.0.1', dbPath = path.join(root, '.data/clearcaption.db'), apiKey } = {}) {
   const DB = localDB(dbPath);
-  const env = { ...process.env, DB, LOCAL: true, ...(apiKey ? { OPENAI_API_KEY: apiKey } : {}) };
+  const env = { ...process.env, DB, LOCAL: true, ...(apiKey ? { GEMINI_API_KEY: apiKey } : {}) };
   const server = http.createServer(async (incoming, outgoing) => {
     try {
       const origin = `http://${incoming.headers.host}`;
@@ -46,7 +46,7 @@ export async function startServer({ port = 3000, host = '127.0.0.1', dbPath = pa
     } catch { outgoing.writeHead(404); outgoing.end('Not found'); }
   });
   await new Promise(resolve => server.listen(port, host, resolve));
-  return { server, DB, origin: `http://127.0.0.1:${server.address().port}`, setAPIKey: key => { env.OPENAI_API_KEY = key; } };
+  return { server, DB, origin: `http://127.0.0.1:${server.address().port}`, setAPIKey: key => { env.GEMINI_API_KEY = key; } };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const portIndex = process.argv.indexOf('--port');

@@ -1,3 +1,4 @@
+import { extendedStrings } from '../shared/extended-strings.js';
 const lines = [
   ['Today, we are exploring inheritance in object-oriented programming.', 'Aujourd’hui, nous explorons l’héritage en programmation orientée objet.', '今天，我们来学习面向对象编程中的继承。'],
   ['Inheritance lets a new class reuse properties and methods from an existing class.', 'L’héritage permet à une nouvelle classe de réutiliser les propriétés et méthodes d’une classe existante.', '继承允许新类复用已有类的属性和方法。'],
@@ -52,7 +53,7 @@ const additionalLines = {
 };
 export const sampleTitle = { en: 'Understanding inheritance', fr: 'Comprendre l’héritage', zh: '理解面向对象编程中的继承', es: 'Comprender la herencia', pt: 'Entendendo a herança', hi: 'इनहेरिटेंस को समझना', ar: 'فهم الوراثة' };
 export function sampleEntry(index, language = 'en') {
-  const translations = { en: lines[index][0], fr: lines[index][1], zh: lines[index][2], ...Object.fromEntries(Object.entries(additionalLines).map(([lang, values]) => [lang, values[index]])) };
+  const translations = { ...Object.fromEntries(Object.entries(extendedStrings).map(([code, values]) => [code, values['sampleLine' + index]])), en: lines[index][0], fr: lines[index][1], zh: lines[index][2], ...Object.fromEntries(Object.entries(additionalLines).map(([lang, values]) => [lang, values[index]])) };
   const spoken = language === 'auto' ? ['en', 'fr', 'zh', 'es', 'pt', 'hi', 'ar', 'en'][index] : language;
   return { id: crypto.randomUUID(), text: translations[spoken], translations, time: index * 12000 };
 }
@@ -68,3 +69,6 @@ Object.assign(sampleNotes, {
   hi: '# इनहेरिटेंस को समझना\n\n## सारांश\nइनहेरिटेंस से एक क्लास दूसरी क्लास के व्यवहार को फिर से इस्तेमाल और विस्तारित कर सकती है।\n\n## मुख्य बातें\n- पैरेंट क्लास साझा विशेषताएँ और मेथड देती है।\n- सबक्लास उन्हें प्राप्त करके अपने मेथड जोड़ सकती है।\n- Dog, Animal से move() और eat() लेकर bark() जोड़ती है।\n- सबक्लास प्राप्त मेथड को ओवरराइड कर सकती है।\n\n## सवाल\nकब इनहेरिटेंस की जगह कंपोज़िशन बेहतर होगा?\n\nये पहले से लिखे नमूना नोट्स हैं, आपके बदलावों का सारांश नहीं।',
   ar: '# فهم الوراثة\n\n## ملخص\nتسمح الوراثة لفئة بإعادة استخدام سلوك فئة أخرى وتوسيعه.\n\n## أفكار أساسية\n- توفر الفئة الأصلية خصائص وأساليب مشتركة.\n- ترثها الفئة الفرعية ويمكنها إضافة أساليب جديدة.\n- ترث Dog الأسلوبين move() وeat() من Animal وتضيف bark().\n- يمكن للفئة الفرعية إعادة تعريف أسلوب موروث.\n\n## سؤال\nمتى يكون التركيب أفضل من الوراثة؟\n\nهذه ملاحظات نموذجية مكتوبة مسبقًا وليست تلخيصًا لتعديلاتك.',
 });
+
+Object.assign(sampleTitle, Object.fromEntries(Object.entries(extendedStrings).map(([code, values]) => [code, values.sampleTitle])));
+Object.assign(sampleNotes, Object.fromEntries(Object.entries(extendedStrings).map(([code, values]) => [code, values.sampleNotes])));

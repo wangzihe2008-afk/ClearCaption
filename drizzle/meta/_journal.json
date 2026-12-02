@@ -15,6 +15,13 @@
       "when": 1796046669200,
       "tag": "0001_sleepy_the_order",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796168166795,
+      "tag": "0002_live_drafts",
+      "breakpoints": true
     }
   ]
 }

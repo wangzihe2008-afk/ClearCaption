@@ -1,3 +1,4 @@
+import { captionCatalog } from '../web/shared/language-catalog.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { localDB } from '../server/local-db.mjs';
@@ -61,6 +62,30 @@ test('only the presenter publishes; guests read by room token and cannot join af
   assert.equal((await request(`/api/rooms/${room.id}`,{roomToken})).data.entries.length,1);
 });
 
+test('live drafts reach classroom listeners without entering saved transcript and reject stale updates', async t => {
+  const { request, register } = setup(t);
+  const owner = await register();
+  const room = (await request('/api/rooms', { method: 'POST', token: owner.token,
+    body: { title: 'Live lesson', language: 'auto' } })).data.room;
+  const listener = (await request('/api/rooms/join', { method: 'POST', body: { code: room.code } })).data.token;
+  const path = `/api/rooms/${room.id}/draft`;
+  assert.equal((await request(path, { method: 'POST', roomToken: listener,
+    body: { text: 'Hello', revision: 1 } })).status, 403);
+  assert.equal((await request(path, { method: 'POST', token: owner.token,
+    body: { text: 'Hello', revision: 1 } })).status, 200);
+  await request(path, { method: 'POST', token: owner.token,
+    body: { text: 'Hello my name is', revision: 3 } });
+  await request(path, { method: 'POST', token: owner.token,
+    body: { text: 'Hello my', revision: 2 } });
+  const view = (await request(`/api/rooms/${room.id}`, { roomToken: listener })).data;
+  assert.equal(view.draft.text, 'Hello my name is');
+  assert.deepEqual(view.entries, []);
+  await request(path, { method: 'POST', token: owner.token, body: { text: '', revision: 4 } });
+  assert.equal((await request(`/api/rooms/${room.id}`, { roomToken: listener })).data.draft.text, '');
+  await request(`/api/rooms/${room.id}/end`, { method: 'POST', token: owner.token, body: {} });
+  assert.equal((await request(`/api/rooms/${room.id}`, { roomToken: listener })).data.draft, null);
+});
+
 test('saved text belongs to its account; updates and deletion cannot cross account boundaries', async t => {
   const { request, register } = setup(t);
   const a = await register(), b = await register('student@example.test');
@@ -81,13 +106,13 @@ test('saved text belongs to its account; updates and deletion cannot cross accou
 test('AI cannot be silently substituted with samples; only supported languages are accepted', async t => {
   const { request, register } = setup(t), a = await register();
   assert.equal((await request('/api/config')).data.aiReady,false);
-  assert.deepEqual((await request('/api/config')).data.languages, ['en', 'fr', 'zh', 'es', 'pt', 'hi', 'ar']);
+  assert.deepEqual((await request('/api/config')).data.languages, Object.keys(captionCatalog));
   assert.equal((await request('/api/realtime/token',{method:'POST',body:{language:'en'}})).status,401);
   for (const [path,body] of [['/api/realtime/token',{language:'en'}],['/api/translate',{language:'fr',text:'Hello'}],['/api/notes',{language:'zh',transcript:'A transcript.'}]]) {
     const result = await request(path,{method:'POST',token:a.token,body});
     assert.equal(result.status,503); assert.equal(result.data.error,'AI_NOT_CONFIGURED');
   }
-  assert.equal((await request('/api/realtime/token',{method:'POST',token:a.token,body:{language:'ja'}})).data.error,'INVALID_LANGUAGE');
+  assert.equal((await request('/api/realtime/token',{method:'POST',token:a.token,body:{language:'xx'}})).data.error,'INVALID_LANGUAGE');
 });
 
 test('expired credentials, malformed text and room-ID collisions are rejected', async t => {
@@ -147,33 +172,33 @@ test('guest microphone, translation and notes call the provider with no account 
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls.push({ url, body: JSON.parse(options.body) });
-    if (url.endsWith('/realtime/client_secrets')) return Response.json({ value: 'mock-short-lived-secret', expires_at: 123 });
-    return Response.json({ choices: [{ message: { content: calls.length === 2 ? 'Bonjour' : '# Notes\nA test lesson.' } }] });
+    if (url.endsWith('/auth_tokens')) return Response.json({ name: 'auth_tokens/mock-short-lived-secret' });
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: calls.length === 2 ? 'Bonjour' : '# Notes\nA test lesson.' }] } }] });
   });
-  const { request } = setup(t, { OPENAI_API_KEY: 'test-provider-key' });
+  const { request } = setup(t, { GEMINI_API_KEY: 'test-provider-key' });
   const guestToken = (await request('/api/guest', { method: 'POST', body: {} })).data.token;
   const live = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'fr' } });
   assert.equal(live.status, 200);
-  assert.equal(live.data.value, 'mock-short-lived-secret');
-  assert.equal(calls[0].body.session.audio.input.transcription.language, 'fr');
+  assert.equal(live.data.value, 'auth_tokens/mock-short-lived-secret');
+  assert.deepEqual(calls[0].body.bidiGenerateContentSetup.inputAudioTranscription.languageCodes, ['fr-FR']);
   const translated = await request('/api/translate', { method: 'POST', guestToken, body: { language: 'fr', text: 'Hello' } });
   assert.equal(translated.data.text, 'Bonjour');
   const notes = await request('/api/notes', { method: 'POST', guestToken, body: { language: 'en', transcript: '[00:00] A test lesson.' } });
   assert.equal(notes.status, 200);
   assert.match(notes.data.text, /A test lesson/);
   assert.equal(calls.length, 3);
-  const invalid = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'ja' } });
+  const invalid = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'xx' } });
   assert.equal(invalid.data.error, 'INVALID_LANGUAGE');
   assert.equal(calls.length, 3);
 });
 
-test('auto input keeps the classroom language marker and requests VAD-compatible transcription without a fixed input language', async t => {
+test('auto input keeps the classroom language marker and requests Gemini automatic language detection', async t => {
   const providerCalls = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     providerCalls.push({ url, body: JSON.parse(options.body) });
-    return Response.json({ value: 'mock-secret', expires_at: 123 });
+    return Response.json({ name: 'auth_tokens/mock-secret' });
   });
-  const { request } = setup(t, { OPENAI_API_KEY: 'test-provider-key' });
+  const { request } = setup(t, { GEMINI_API_KEY: 'test-provider-key' });
   const guestToken = (await request('/api/guest', { method: 'POST', body: {} })).data.token;
   const room = await request('/api/rooms', { method: 'POST', guestToken,
     body: { title: 'Mixed language lesson', language: 'auto' } });
@@ -182,9 +207,9 @@ test('auto input keeps the classroom language marker and requests VAD-compatible
   assert.equal(joined.data.room.language, 'auto');
   const token = await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'auto' } });
   assert.equal(token.status, 200);
-  assert.deepEqual(providerCalls[0].body.session.audio.input.transcription, { model: 'gpt-4o-transcribe' });
-  assert.equal(providerCalls[0].body.session.audio.input.turn_detection.type, 'server_vad');
-  assert.equal((await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'ja' } })).data.error, 'INVALID_LANGUAGE');
+  assert.deepEqual(providerCalls[0].body.bidiGenerateContentSetup.inputAudioTranscription, { languageCodes: [], mode: 'VERBATIM' });
+  assert.equal(providerCalls[0].body.bidiGenerateContentSetup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 700);
+  assert.equal((await request('/api/realtime/token', { method: 'POST', guestToken, body: { language: 'xx' } })).data.error, 'INVALID_LANGUAGE');
   assert.equal(providerCalls.length, 1);
 });
 
@@ -215,4 +240,40 @@ test('guest token creation is limited independently of accounts', async t => {
   for (let i = 0; i < 21; i++) result = await request('/api/guest', { method: 'POST', body: {} });
   assert.equal(result.status, 429);
   assert.equal(result.data.error, 'RATE_LIMITED');
+});
+
+test('new caption and notes languages work for guests and saved sessions without changing ownership', async t => {
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    calls.push(JSON.parse(options.body));
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'テスト用の翻訳'}]}}]});
+  });
+  const {request,register}=setup(t,{GEMINI_API_KEY:'test-provider-key'});
+  const guestToken=(await request('/api/guest',{method:'POST',body:{}})).data.token;
+  for(const language of ['ja','ko','de','fa','uz']){
+    const translated=await request('/api/translate',{method:'POST',guestToken,body:{text:'The lesson begins.',language}});
+    assert.equal(translated.status,200,language);
+    const notes=await request('/api/notes',{method:'POST',guestToken,body:{transcript:'[00:00] The lesson begins.',language}});
+    assert.equal(notes.status,200,language);
+  }
+  assert.equal(calls.length,10);
+  const account=await register();
+  const saved={id:'language-fixture',title:'Multilingual lesson',language:'ja',notesLanguage:'ko',entries:[{id:'multi-entry',text:'こんにちは',translations:{de:'Guten Tag',fa:'سلام'},time:0}],notes:'학습 노트'};
+  assert.equal((await request('/api/sessions',{method:'POST',token:account.token,body:saved})).status,200);
+  const result=(await request('/api/sessions',{token:account.token})).data.sessions[0];
+  assert.equal(result.language,'ja');assert.equal(result.notesLanguage,'ko');assert.equal(result.entries[0].translations.fa,'سلام');
+});
+
+test('inline title edits enforce twenty characters, preserve other saved fields and reject other accounts', async t => {
+  const {request,register}=setup(t);const owner=await register();const other=await register('another-title-owner@example.test');
+  const record={id:'title-edit-fixture',title:'Original title',language:'en',notesLanguage:'fr',notes:'Keep the saved notes.',entries:[{id:'title-entry',text:'Keep the transcript.',time:1000}]};
+  await request('/api/sessions',{method:'POST',token:owner.token,body:record});
+  const route='/api/sessions/title-edit-fixture/title';
+  assert.equal((await request(route,{method:'POST',body:{title:'No access'}})).status,401);
+  assert.equal((await request(route,{method:'POST',token:other.token,body:{title:'Wrong owner'}})).status,403);
+  for(const title of [' ', 'a'.repeat(21),'line\nbreak'])assert.equal((await request(route,{method:'POST',token:owner.token,body:{title}})).status,400);
+  const title='🙂'.repeat(20);const result=await request(route,{method:'POST',token:owner.token,body:{title}});
+  assert.equal(result.status,200);assert.equal(result.data.title,title);
+  const saved=(await request('/api/sessions',{token:owner.token})).data.sessions[0];
+  assert.equal(saved.title,title);assert.equal(saved.notes,record.notes);assert.equal(saved.entries[0].text,record.entries[0].text);assert.equal(saved.notesLanguage,'fr');
 });

@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 
 let mainWindow, overlayWindow, local, preferences = {}, busy = false, quitting = false, lastCaption = {}, uiLocale = 'en';
 const preferencePath = () => path.join(app.getPath('userData'), 'preferences.json');
-const keyPath = () => path.join(app.getPath('userData'), 'service-key.bin');
+const keyPath = () => path.join(app.getPath('userData'), 'gemini-key.bin');
 const allowedService = input => {
   if (!input) return '';
   try {
@@ -39,15 +39,31 @@ function confirmQuit() {
 }
 async function showOverlay(data) {
   if (!data.visible) { overlayWindow?.hide(); return; }
-  const size = Math.max(24, Math.min(54, Number(data.size) || 32));
-  lastCaption = { text: String(data.text || '').slice(-1200), translation: String(data.translation || '').slice(-1800), size };
+  const size = Math.max(14, Math.min(54, Number(data.size) || 32));
+  const safeColor = value => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value) ? value : null;
+  lastCaption = { text: String(data.text || '').slice(-1200), translation: String(data.translation || '').slice(-1800), size,
+    color: safeColor(data.color), highlight: safeColor(data.highlight) || 'transparent' };
   if (!overlayWindow || overlayWindow.isDestroyed()) {
-    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const width = Math.min(1000, area.width - 80), height = Math.min(350, Math.round(size * 6 + 50));
-    overlayWindow = new BrowserWindow({ width, height, x: Math.round(area.x + (area.width-width)/2), y: area.y + area.height-height-45,
+    const saved = preferences.overlayPosition;
+    const point = Number.isFinite(saved?.x) && Number.isFinite(saved?.y) ? saved : screen.getCursorScreenPoint();
+    const area = screen.getDisplayNearestPoint(point).bounds;
+    const width = Math.min(900, area.width), height = Math.min(area.height, Math.round(size * 6 + 70));
+    const x = Number.isFinite(saved?.x) ? Math.max(area.x, Math.min(saved.x, area.x + area.width - width)) : Math.round(area.x + (area.width-width)/2);
+    const y = Number.isFinite(saved?.y) ? Math.max(area.y, Math.min(saved.y, area.y + area.height - height)) : area.y + area.height-height-45;
+    overlayWindow = new BrowserWindow({ width, height, x, y,
       transparent: true, backgroundColor: '#00000000', frame: false, hasShadow: false,
-      alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: false, show: false,
+      alwaysOnTop: true, skipTaskbar: true, resizable: false, movable: true, focusable: true, show: false,
       webPreferences: { preload: path.join(__dirname, 'overlay-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    let savePosition;
+    overlayWindow.on('moved', () => {
+      clearTimeout(savePosition);
+      savePosition = setTimeout(() => {
+        if (!overlayWindow || overlayWindow.isDestroyed()) return;
+        const { x, y } = overlayWindow.getBounds();
+        preferences.overlayPosition = { x, y };
+        fs.writeFileSync(preferencePath(), JSON.stringify(preferences), { mode: 0o600 });
+      }, 350);
     });
     overlayWindow.setAlwaysOnTop(true, 'screen-saver');
     overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -56,9 +72,11 @@ async function showOverlay(data) {
     await overlayWindow.loadURL(`${local.origin}/app/overlay.html`);
   }
   const [width] = overlayWindow.getSize();
-  const bounds = overlayWindow.getBounds(), area = screen.getDisplayMatching(bounds).workArea;
-  const height = Math.min(area.height - 80, Math.round(size * 6 + 50));
-  overlayWindow.setBounds({ width, height, x: Math.max(area.x, Math.min(bounds.x, area.x+area.width-width)), y: Math.max(area.y, Math.min(bounds.y, area.y+area.height-height-15)) });
+  const bounds = overlayWindow.getBounds(), area = screen.getDisplayMatching(bounds).bounds;
+  const height = Math.min(area.height, Math.round(size * 6 + 70));
+  // Keep the user's position, including screen edges and negative coordinates on other monitors.
+  const next = { width, height, x: bounds.x, y: bounds.y };
+  if (bounds.width !== next.width || bounds.height !== next.height || bounds.x !== next.x || bounds.y !== next.y) overlayWindow.setBounds(next);
   overlayWindow.webContents.send('cc:caption', lastCaption);
   overlayWindow.showInactive();
 }

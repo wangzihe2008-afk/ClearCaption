@@ -16,9 +16,28 @@ test('concurrent guest actions share one temporary identity across a page reload
   finish({ token: 'guest-token', expires: Date.now() + 60000 });
   await Promise.all([a, b]);
   const reloaded = new GuestAccess(saved);
-  await reloaded.ensure(api);
-  assert.equal(calls, 1);
+  await reloaded.ensure(async () => {
+    calls++;
+    return { token: 'guest-token', expires: Date.now() + 60000 };
+  });
+  assert.equal(calls, 2);
   assert.equal(reloaded.token, access.token);
+});
+
+test('a locally unexpired guest token is replaced when the server lost its database', async () => {
+  const saved = storage();
+  saved.setItem('cc-guest-token', 'previous-database-token');
+  saved.setItem('cc-guest-expires', String(Date.now() + 86400000));
+  const access = new GuestAccess(saved);
+  let requests = 0;
+  await access.ensure(async () => {
+    requests++;
+    assert.equal(access.token, 'previous-database-token');
+    return { token: 'current-database-token', expires: Date.now() + 86400000 };
+  });
+  assert.equal(requests, 1);
+  assert.equal(access.token, 'current-database-token');
+  assert.equal(new GuestAccess(saved).token, 'current-database-token');
 });
 
 test('failed or expired guest creation can retry and a service switch clears the previous token', async () => {

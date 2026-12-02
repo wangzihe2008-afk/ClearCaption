@@ -17,6 +17,9 @@ test('auto mode displays only the fixed output language across English, French a
     assert.equal(transcriptText(session, entry, 'en'), entry.translations.en);
   }
   assert.equal(needsTranslation(session, 'en'), true);
+  assert.equal(captionText(session, 'en', 'Bonjour', 'Hello').text, 'Hello');
+  assert.equal(captionText({ language: 'en', entries: [] }, 'en', 'Hello').text, 'Hello');
+  assert.equal(captionText({ language: 'fr', entries: [] }, 'en', 'Bonjour', 'Hello').translation, 'Hello');
   session.entries.push({ text: 'Bonjour.', translations: {} });
   assert.deepEqual(captionText(session, 'en', 'Bonjour.'), { text: '', translation: '', pending: true, failed: false });
   assert.equal(transcriptText(session, session.entries.at(-1), 'en'), '');

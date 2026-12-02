@@ -1,5 +1,7 @@
 // Workspace text for the four languages added after the original English/French/Chinese UI.
 const rows = {
+  searchLanguage: ['Buscar idiomas…', 'Buscar idiomas…', 'भाषा खोजें…', 'ابحث عن لغة…'],
+  noLanguageMatches: ['No se encontraron idiomas.', 'Nenhum idioma encontrado.', 'कोई भाषा नहीं मिली।', 'لا توجد لغات مطابقة.'],
   interfaceLanguage: ['Idioma de la interfaz', 'Idioma da interface', 'इंटरफ़ेस की भाषा', 'لغة الواجهة'],
   dashboard: ['Inicio', 'Visão geral', 'मुख्य पृष्ठ', 'نظرة عامة'],
   library: ['Mis sesiones', 'Minhas sessões', 'मेरे सत्र', 'جلساتي'],

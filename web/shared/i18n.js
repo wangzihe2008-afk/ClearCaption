@@ -1,8 +1,16 @@
+import { floatingStrings } from './floating-strings.js';
+import { sessionStrings } from './session-strings.js';
+import { extendedStrings } from './extended-strings.js';
+import { isRtlLocale } from './language-catalog.js';
+export { languages } from './language-catalog.js';
+import { languages } from './language-catalog.js';
+import { workspaceStrings } from './workspace-strings.js';
 import { siteStrings } from '../site-translations.js';
 import { appStrings } from './app-translations.js';
-export const languages = { en: 'English', fr: 'Français', zh: '简体中文', es: 'Español', pt: 'Português', hi: 'हिन्दी', ar: 'العربية' };
 let locale = languages[localStorage.getItem('cc-locale')] ? localStorage.getItem('cc-locale') : 'en';
 const strings = {
+  searchLanguage: ['Search languages…', 'Rechercher…', '搜索语言…'],
+  noLanguageMatches: ['No languages found.', 'Aucune langue trouvée.', '没有匹配的语言。'],
   tagline: ['Every word. Within reach.', 'Chaque mot. À votre portée.', '每一句，都能听懂。'],
   heroFirst: ['Be here.', 'Soyez présent.', '专注此刻。'],
   heroSecond: ['Catch every word.', 'Saisissez chaque mot.', '听懂每一句。'],
@@ -156,19 +164,19 @@ const strings = {
   replaceNotes: ['Replace the existing notes with a new draft?', 'Remplacer les notes existantes par un nouveau brouillon ?', '用新生成的草稿替换现有笔记？'],
   notesChanged: ['Your notes changed while the draft was being generated. Your edits were kept.', 'Vos notes ont changé pendant la génération. Vos modifications ont été conservées.', '生成过程中笔记发生了修改，已保留你的编辑。'],
 };
-export function t(key) { return appStrings[locale]?.[key] || siteStrings[locale]?.[key] || strings[key]?.[{ en: 0, fr: 1, zh: 2 }[locale] ?? 0] || key; }
+export function t(key) { return floatingStrings[locale]?.[key] || sessionStrings[locale]?.[key] || extendedStrings[locale]?.[key] || workspaceStrings[locale]?.[key] || appStrings[locale]?.[key] || siteStrings[locale]?.[key] || strings[key]?.[{ en: 0, fr: 1, zh: 2 }[locale] ?? 0] || key; }
 export function getLocale() { return locale; }
 export function setLocale(value) {
   if (!languages[value]) return;
   locale = value; localStorage.setItem('cc-locale', value); localStorage.setItem('cc-site-locale', value); document.documentElement.lang = value === 'zh' ? 'zh-CN' : value;
-  document.documentElement.dir = value === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.dir = isRtlLocale(value) ? 'rtl' : 'ltr';
 }
 export function translateDOM(root = document) {
   root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   root.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nLabel)); });
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : locale;
-  document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.dir = isRtlLocale(locale) ? 'rtl' : 'ltr';
 }
 export function options(selected, empty = false) {
   return (empty ? `<option value="off" ${selected === 'off' ? 'selected' : ''}>${t('originalOnly')}</option>` : '') +

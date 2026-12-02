@@ -18,5 +18,5 @@ writeFileSync('.generated/assets.json', JSON.stringify(assets));
 await build({ entryPoints: ['server/worker.mjs'], bundle: true, format: 'esm', platform: 'browser',
   target: 'es2022', outfile: 'dist/server/index.js', minify: true });
 mkdirSync('dist/.openai', { recursive: true });
-copyFileSync('hosting.json', 'dist/.openai/hosting.json');
+copyFileSync('.openai/hosting.json', 'dist/.openai/hosting.json');
 console.log(`Built ${Object.keys(assets).length} assets and API worker.`);

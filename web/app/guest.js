@@ -7,9 +7,10 @@ export class GuestAccess {
   }
 
   async ensure(api) {
-    if (this.token && this.expires > Date.now()) return;
     if (this.pending) return this.pending;
-    this.clear();
+    // A token can outlive the local database when the app is unpacked into
+    // a new folder, even though its browser expiry has not passed.
+    if (!this.token || this.expires <= Date.now()) this.clear();
     this.pending = (async () => {
       const session = await api('/api/guest', { method: 'POST', body: {} });
       this.token = session.token;

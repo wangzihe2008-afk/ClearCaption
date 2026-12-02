@@ -1,5 +1,7 @@
-window.captionOverlay?.onCaption(({ text, translation, size }) => {
-  document.documentElement.style.setProperty('--size', `${size}px`);
-  document.getElementById('original').textContent = text;
-  document.getElementById('translated').textContent = translation;
+import { applyCaptionStyle } from '../shared/caption-style.js';
+window.captionOverlay?.onCaption(data => {
+  applyCaptionStyle(document.documentElement, data);
+  document.querySelector('#original span').textContent = data.text;
+  document.querySelector('#translated span').textContent = data.translation;
+  document.getElementById('translated').hidden = !data.translation;
 });

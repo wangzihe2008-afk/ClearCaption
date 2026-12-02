@@ -10,3 +10,7 @@ releases/
 .sites-runtime/
 .sites-checkout/
 .DS_Store
+
+# Keep local API credentials out of source control.
+.env.*
+!.env.example
